@@ -13,7 +13,8 @@ class AudioService {
     return 'audio/Rain.mp3';
   }
 
-  Future<void> playScene(String scene) => _player.play(AssetSource(assetForScene(scene)));
+  Future<void> playScene(String scene) =>
+      _player.play(AssetSource(assetForScene(scene)));
   Future<void> pause() => _player.pause();
   Future<void> dispose() => _player.dispose();
 }

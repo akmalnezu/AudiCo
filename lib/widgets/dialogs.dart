@@ -56,10 +56,20 @@ Future<void> showAuthDialog(
             onPressed: () {
               final enteredEmail = email.text.trim();
               final enteredName = name.text.trim();
-              if (enteredEmail.isEmpty || password.text.isEmpty ||
+              if (enteredEmail.isEmpty ||
+                  password.text.isEmpty ||
                   (registerMode && enteredName.isEmpty)) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Lengkapi semua field terlebih dahulu.')),
+                  const SnackBar(
+                    content: Text('Lengkapi semua field terlebih dahulu.'),
+                  ),
+                );
+                return;
+              }
+              if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                  .hasMatch(enteredEmail)) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Masukkan email yang valid.')),
                 );
                 return;
               }
@@ -77,9 +87,11 @@ Future<void> showAuthDialog(
     ),
   );
 
-  name.dispose();
-  email.dispose();
-  password.dispose();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    name.dispose();
+    email.dispose();
+    password.dispose();
+  });
 }
 
 Future<void> showEditProfileDialog(
@@ -98,7 +110,10 @@ Future<void> showEditProfileDialog(
         decoration: const InputDecoration(labelText: 'Nama'),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('BATAL')),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('BATAL'),
+        ),
         FilledButton(
           onPressed: () {
             final value = controller.text.trim();
@@ -121,8 +136,14 @@ Future<bool> showLogoutDialog(BuildContext context) async {
           title: const Text('Keluar dari akun?'),
           content: const Text('Sesi dummy akan diakhiri pada perangkat ini.'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('BATAL')),
-            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('YA, KELUAR')),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('BATAL'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('YA, KELUAR'),
+            ),
           ],
         ),
       ) ??

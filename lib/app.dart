@@ -8,9 +8,9 @@ class AudiCoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: 'AudiCo',
-        theme: AppTheme.dark,
-        home: const AudiCoShell(),
-      );
+    debugShowCheckedModeBanner: false,
+    title: 'AudiCo',
+    theme: AppTheme.light,
+    home: const AudiCoShell(),
+  );
 }
