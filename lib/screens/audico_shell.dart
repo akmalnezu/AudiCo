@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'onboarding.dart';
@@ -7,6 +9,10 @@ import '../theme/app_theme.dart';
 import '../models/sound_pack.dart';
 import '../widgets/design.dart';
 import '../services/api_service.dart';
+import '../services/audio_service.dart';
+import '../services/screen_scanner_service.dart';
+import '../services/panel_picker.dart';
+import '../services/token_storage.dart';
 
 class AudiCoShell extends StatefulWidget {
   const AudiCoShell({super.key});
@@ -16,9 +22,88 @@ class AudiCoShell extends StatefulWidget {
 
 class _AudiCoShellState extends State<AudiCoShell> {
   final api = ApiService();
+  final audio = AudioService();
+  final screenScanner = ScreenScannerService();
+
   bool entered = false;
+  bool restoringSession = true;
   String name = '', email = '';
   int tab = 0;
+
+  final orders = <DemoOrder>[];
+  final owned = <String>{};
+  bool pro = false;
+  DateTime? proEndsAt;
+
+  // Status server & kuota AI nyata dari backend
+  bool serverOnline = true;
+  int? aiLatencyMs;
+  int freeLimitMinutes = 15;
+  int usedTodayMinutes = 0;
+  int? remainingMinutes = 15;
+
+  // Status AI Comic Panel Scanner nyata
+  bool scanActive = false;
+  bool analyzingPanel = false;
+  ApiPanelScanResult? lastScan;
+  String? scannerError;
+  StreamSubscription<dynamic>? _frameSub;
+  DateTime? _scanSessionStart;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    await _checkServerHealth();
+    try {
+      final savedToken = await TokenStorage.loadToken();
+      if (savedToken != null && savedToken.isNotEmpty) {
+        api.setToken(savedToken);
+        final user = await api.getMe();
+        if (!mounted) return;
+        setState(() {
+          name = user.name;
+          email = user.email;
+          entered = true;
+        });
+        await syncUserData();
+      }
+    } catch (_) {
+      // Token kedaluwarsa atau tidak valid -> hapus dan arahkan ke Welcome
+      api.setToken(null);
+      await TokenStorage.clearToken();
+    } finally {
+      if (mounted) setState(() => restoringSession = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _frameSub?.cancel();
+    screenScanner.stopScreenScan();
+    audio.dispose();
+    super.dispose();
+  }
+
+  Future<void> _checkServerHealth() async {
+    final latency = await api.checkHealth();
+    if (!mounted) return;
+    setState(() {
+      serverOnline = latency != null;
+      aiLatencyMs = latency;
+    });
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
+  }
+
   void auth(bool register) {
     Navigator.push(
       context,
@@ -32,6 +117,9 @@ class _AudiCoShellState extends State<AudiCoShell> {
               password: p,
               register: isReg,
             );
+            if (api.token != null) {
+              await TokenStorage.saveToken(api.token!);
+            }
             if (!mounted) return;
             setState(() {
               name = user.name;
@@ -50,13 +138,19 @@ class _AudiCoShellState extends State<AudiCoShell> {
 
   Future<void> syncUserData() async {
     if (!api.isAuthenticated) return;
+    await _checkServerHealth();
     try {
       final sub = await api.getSubscriptionStatus();
       final payments = await api.getPayments();
       final ownedPacks = await api.getOwnedSoundPacks();
+      final quota = await api.getAiQuota();
       if (!mounted) return;
       setState(() {
         pro = sub.isPro;
+        proEndsAt = sub.endsAt;
+        freeLimitMinutes = quota.freeLimitMinutes;
+        usedTodayMinutes = quota.usedTodayMinutes;
+        remainingMinutes = quota.remainingMinutes;
         orders.clear();
         for (final p in payments) {
           final isSub = p.orderId.startsWith('SUB-');
@@ -67,7 +161,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
             method: p.paymentType ?? 'QRIS',
             created: p.createdAt,
             subscription: isSub,
-          )..paid = (p.transactionStatus == 'settlement' || p.transactionStatus == 'paid');
+          )..paid = p.isPaid;
           orders.add(o);
         }
         owned.clear();
@@ -86,10 +180,197 @@ class _AudiCoShellState extends State<AudiCoShell> {
       builder: (c) => PermissionsScreen(onContinue: () => Navigator.pop(c)),
     ),
   );
-  final orders = <DemoOrder>[];
-  final owned = <String>{};
-  bool pro = false, offline = false, scanActive = false;
-  int aiLatencyMs = 420;
+
+  // -------------------------------------------------------------------------
+  // Real AI Comic Panel Scanner + Audio Engine
+  // -------------------------------------------------------------------------
+
+  Future<void> _processPanelBytes(
+    Uint8List bytes, {
+    String filename = 'panel.jpg',
+  }) async {
+    if (analyzingPanel) return;
+    if (!pro && remainingMinutes != null && remainingMinutes! <= 0) {
+      _toast('Kuota AI harian habis. Upgrade ke PRO untuk scan tanpa batas.');
+      await _stopNativeScan();
+      return;
+    }
+
+    setState(() {
+      analyzingPanel = true;
+      scannerError = null;
+    });
+
+    try {
+      final res = await api.analyzePanel(
+        imageBytes: bytes,
+        filename: filename,
+        currentTrack: audio.currentTrack,
+      );
+      if (!mounted) return;
+
+      debugPrint(
+        '[AudiCo] Panel analyzed: track=${res.ambientTrack} conf=${res.confidence} '
+        'switch=${res.shouldSwitch} fallback=${res.fallback} msg=${res.message}',
+      );
+      setState(() {
+        lastScan = res;
+        aiLatencyMs = res.latencyMs;
+        serverOnline = true;
+        if (res.fallback) {
+          scannerError = res.message;
+        }
+      });
+
+      // Terapkan transisi audio nyata (crossfade ambient + overlay one-shot SFX)
+      if (res.shouldSwitch || audio.currentTrack == null) {
+        await audio.crossfadeToTrack(
+          res.ambientTrack,
+          fadeDurationMs: res.fadeDurationMs,
+          force: audio.currentTrack == null,
+        );
+      }
+      if (res.sfxTracks.isNotEmpty) {
+        await audio.playSfxTracks(res.sfxTracks);
+        if (pro) {
+          await screenScanner.triggerHaptic();
+        }
+      }
+
+      final pct = (res.confidence * 100).round();
+      await screenScanner.updateOverlayText(
+        res.fallback ? 'Fallback • Standby' : '${res.ambientTrack} • $pct%',
+      );
+
+      if (mounted) setState(() {});
+    } catch (e) {
+      final msg = e.toString().replaceAll('Exception: ', '');
+      await screenScanner.updateOverlayText('Error AI');
+      if (mounted) {
+        setState(() {
+          scannerError = msg;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => analyzingPanel = false);
+    }
+  }
+
+  Future<void> _toggleNativeScreenScan() async {
+    if (scanActive) {
+      await _stopNativeScan();
+      return;
+    }
+    if (!pro && remainingMinutes != null && remainingMinutes! <= 0) {
+      _toast('Kuota AI harian habis. Upgrade ke PRO untuk melanjutkan.');
+      upgrade();
+      return;
+    }
+
+    // Pasang listener stream frame SEBELUM memulai MediaProjection agar frame pertama tidak terlewat
+    await _frameSub?.cancel();
+    _frameSub = screenScanner.frameStream.listen((event) {
+      if (event == 'STOPPED') {
+        _stopNativeScan();
+      } else if (event is Uint8List) {
+        _processPanelBytes(event, filename: 'screen_panel.jpg');
+      }
+    });
+
+    final started = await screenScanner.startScreenScan();
+    if (!started) {
+      await _frameSub?.cancel();
+      _frameSub = null;
+      _toast('Izin perekaman layar (MediaProjection) ditolak.');
+      return;
+    }
+
+    _scanSessionStart = DateTime.now();
+
+    // Mulai latar WarmPad_Standby segera setelah izin MediaProjection disetujui
+    await audio.crossfadeToTrack(
+      'WarmPad_Standby',
+      fadeDurationMs: 400,
+      force: true,
+    );
+    await screenScanner.updateOverlayText('WarmPad_Standby');
+
+    if (mounted) {
+      setState(() {
+        scanActive = true;
+        scannerError = null;
+      });
+    }
+    _toast('Scan layar aktif. Buka aplikasi komik favoritmu sekarang.');
+  }
+
+  Future<void> _stopNativeScan() async {
+    await _frameSub?.cancel();
+    _frameSub = null;
+    await screenScanner.stopScreenScan();
+    await audio.stop();
+
+    // Catat durasi sesi ke backend untuk kuota harian
+    if (_scanSessionStart != null && api.isAuthenticated) {
+      final elapsedSec = DateTime.now()
+          .difference(_scanSessionStart!)
+          .inSeconds
+          .clamp(1, 300);
+      _scanSessionStart = null;
+      try {
+        await api.recordScan(
+          sceneCode: _sceneCodeForQuota(lastScan?.weatherOrSetting),
+          durationSeconds: elapsedSec,
+        );
+        await syncUserData();
+      } catch (_) {}
+    }
+
+    if (mounted) setState(() => scanActive = false);
+  }
+
+  String _sceneCodeForQuota(String? weather) {
+    if (weather == 'rain' || weather == 'forest' || weather == 'night') {
+      return weather!;
+    }
+    return 'rain';
+  }
+
+  Future<void> _scanPanelFromImagePicker() async {
+    if (!pro && remainingMinutes != null && remainingMinutes! <= 0) {
+      _toast('Kuota AI harian habis. Upgrade ke PRO untuk scan tanpa batas.');
+      upgrade();
+      return;
+    }
+    final picked = await pickComicPanelImage();
+    if (picked == null) return;
+    await _processPanelBytes(picked.bytes, filename: picked.filename);
+    if (api.isAuthenticated) {
+      try {
+        await api.recordScan(
+          sceneCode: _sceneCodeForQuota(lastScan?.weatherOrSetting),
+          durationSeconds: 30,
+        );
+        await syncUserData();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _toggleAudioPlayback() async {
+    if (audio.isPlaying) {
+      await audio.pause();
+    } else if (audio.currentTrack != null) {
+      await audio.resume();
+    } else {
+      await audio.crossfadeToTrack('WarmPad_Standby', fadeDurationMs: 400, force: true);
+    }
+    if (mounted) setState(() {});
+  }
+
+  // -------------------------------------------------------------------------
+  // Marketplace, Checkout & Account Flows
+  // -------------------------------------------------------------------------
+
   void openPack(SoundPack p) => Navigator.push(
     context,
     MaterialPageRoute<void>(
@@ -100,6 +381,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
       ),
     ),
   );
+
   void checkout(
     String title,
     int amount, {
@@ -110,52 +392,55 @@ class _AudiCoShellState extends State<AudiCoShell> {
       builder: (c) => CheckoutScreen(
         title: title,
         amount: amount,
-        onCreate: (method) {
-          final o = DemoOrder(
-            id: 'AC-${DateTime.now().microsecondsSinceEpoch}-${orders.length + 1}',
-            title: title,
-            amount: amount,
-            method: method,
-            created: DateTime.now(),
-            subscription: subscription,
-          );
-          setState(() => orders.add(o));
-          return o;
-        },
-        onPaid: (o) async {
-          if (api.isAuthenticated) {
-            try {
-              if (o.subscription) {
-                final plans = await api.getSubscriptionPlans();
-                if (plans.isNotEmpty) {
-                  await api.upgradeToPro(
+        onCreate: (method) => DemoOrder(
+          id: 'AC-${DateTime.now().microsecondsSinceEpoch}',
+          title: title,
+          amount: amount,
+          method: method,
+          created: DateTime.now(),
+          subscription: subscription,
+        ),
+        onStartMidtrans: api.isAuthenticated
+            ? (method, channel) async {
+                ApiPayment? created;
+                if (subscription) {
+                  final plans = await api.getSubscriptionPlans();
+                  if (plans.isEmpty) {
+                    throw ApiException('Paket langganan PRO belum tersedia di database.');
+                  }
+                  created = await api.upgradeToPro(
                     planId: plans.first.id,
-                    paymentMethod: o.method,
+                    paymentMethod: method,
+                    paymentChannel: channel,
                   );
-                }
-              } else {
-                final packs = await api.getSoundPacks();
-                final matching = packs.where((p) => p.title.toLowerCase() == o.title.toLowerCase());
-                if (matching.isNotEmpty) {
-                  await api.buySoundPack(
+                } else {
+                  final packs = await api.getSoundPacks();
+                  final matching = packs.where(
+                    (p) => p.title.toLowerCase() == title.toLowerCase(),
+                  );
+                  if (matching.isEmpty) {
+                    throw ApiException('Sound Pack tidak ditemukan di database.');
+                  }
+                  created = await api.buySoundPack(
                     packId: matching.first.id,
-                    paymentMethod: o.method,
+                    paymentMethod: method,
+                    paymentChannel: channel,
                   );
                 }
+                await syncUserData();
+                return created;
               }
-              await syncUserData();
-            } catch (e) {
-              debugPrint('AudiCo checkout backend error: $e');
-            }
-          }
-          setState(() {
-            o.paid = true;
-            if (o.subscription) {
-              pro = true;
-            } else {
-              owned.add(o.title);
-            }
-          });
+            : null,
+        onCheckStatus: api.isAuthenticated
+            ? (orderId) async {
+                final updated = await api.syncPaymentStatus(orderId);
+                await syncUserData();
+                return updated;
+              }
+            : null,
+        qrProxyUrl: api.qrProxyUrl,
+        onPaid: (o) async {
+          await syncUserData();
           if (!mounted) return;
           Navigator.pushReplacement(
             c,
@@ -171,6 +456,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
       ),
     ),
   );
+
   void finish(int index) {
     Navigator.popUntil(context, (r) => r.isFirst);
     setState(() => tab = index);
@@ -181,24 +467,11 @@ class _AudiCoShellState extends State<AudiCoShell> {
     MaterialPageRoute<void>(
       builder: (_) => SubscriptionScreen(
         pro: pro,
-        onBuy: () =>
-            checkout('AudiCo PRO • 1 bulan', 29000, subscription: true),
+        endsAt: proEndsAt,
+        onBuy: () => checkout('AudiCo PRO • 1 bulan', 29000, subscription: true),
       ),
     ),
   );
-  void offlinePage() {
-    setState(() => offline = true);
-    Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => OfflineScreen(
-          onRetry: () => setState(() => offline = false),
-          onProfile: () => finish(3),
-          onHistory: () => finish(2),
-        ),
-      ),
-    );
-  }
 
   Future<void> logout() async {
     final yes = await showDialog<bool>(
@@ -206,7 +479,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
       builder: (c) => AlertDialog(
         title: const Text('Keluar dari akun?'),
         content: const Text(
-          'Kamu akan keluar dari akun ini. Data langganan PRO dan riwayat transaksi kamu tersimpan aman di database.',
+          'Kamu akan keluar dari akun ini. Data langganan PRO dan riwayat transaksi tersimpan aman di database.',
         ),
         actions: [
           TextButton(
@@ -221,7 +494,10 @@ class _AudiCoShellState extends State<AudiCoShell> {
       ),
     );
     if (yes == true && mounted) {
+      await _stopNativeScan();
+      await audio.stop();
       await api.logout();
+      await TokenStorage.clearToken();
       setState(() {
         entered = false;
         name = '';
@@ -229,12 +505,88 @@ class _AudiCoShellState extends State<AudiCoShell> {
         orders.clear();
         owned.clear();
         pro = false;
-        offline = false;
-        scanActive = false;
+        proEndsAt = null;
+        lastScan = null;
+        scannerError = null;
         tab = 0;
       });
     }
   }
+
+  void saved() => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Sound Pack tersimpan')),
+        body: PageBody(
+          children: [
+            const Panel(
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.music_note, color: AppTheme.green),
+                title: Text('Original (Bawaan)', style: TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('10 Ambient Loop + 4 Combat SFX • Aktif'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (owned.isEmpty)
+              const Notice('Belum ada Sound Pack tambahan dari Marketplace.')
+            else
+              for (final t in owned)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Panel(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.library_music, color: AppTheme.green),
+                      title: Text(t, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text('Dimiliki • Tersimpan di akun'),
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  void _openAudioMixer() => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setModalState) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Audio Mixer',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 16),
+            Text('Volume Ambient (${(audio.ambientVolume * 100).round()}%)'),
+            Slider(
+              value: audio.ambientVolume,
+              onChanged: (v) async {
+                await audio.setAmbientVolume(v);
+                setModalState(() {});
+              },
+            ),
+            const SizedBox(height: 8),
+            Text('Volume SFX Pertarungan (${(audio.sfxVolume * 100).round()}%)'),
+            Slider(
+              value: audio.sfxVolume,
+              onChanged: (v) async {
+                await audio.setSfxVolume(v);
+                setModalState(() {});
+              },
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Widget setting(IconData icon, String title, VoidCallback onTap) => ListTile(
     contentPadding: EdgeInsets.zero,
@@ -243,6 +595,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
     trailing: const Icon(Icons.chevron_right, size: 20),
     onTap: onTap,
   );
+
   Widget profile() => PageBody(
     children: [
       const Heading('Profil', subtitle: 'Akun dan preferensi membaca kamu.'),
@@ -265,14 +618,14 @@ class _AudiCoShellState extends State<AudiCoShell> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    name.isEmpty ? 'Tamu demo' : name,
+                    name.isEmpty ? 'Pengguna AudiCo' : name,
                     style: const TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   Text(
-                    email.isEmpty ? 'Belum masuk' : email,
+                    email,
                     style: const TextStyle(fontSize: 12, color: AppTheme.muted),
                   ),
                   const SizedBox(height: 8),
@@ -284,39 +637,39 @@ class _AudiCoShellState extends State<AudiCoShell> {
         ),
       ),
       const SizedBox(height: 20),
-      Panel(
-        dark: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Buka semua fitur AudiCo',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+      if (!pro) ...[
+        Panel(
+          dark: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Buka semua fitur AudiCo',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Jelajahi konsep pengalaman PRO.',
-              style: TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 12),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.lime,
-                foregroundColor: AppTheme.green,
+              const SizedBox(height: 8),
+              const Text(
+                'Scan AI tanpa batas, audio adaptif penuh, dan haptic feedback.',
+                style: TextStyle(color: Colors.white70),
               ),
-              onPressed: upgrade,
-              child: const Text('Lihat PRO'),
-            ),
-          ],
+              const SizedBox(height: 12),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.lime,
+                  foregroundColor: AppTheme.green,
+                ),
+                onPressed: upgrade,
+                child: const Text('Upgrade ke PRO'),
+              ),
+            ],
+          ),
         ),
-      ),
-      const SizedBox(height: 16),
-      if (email.isEmpty)
-        setting(Icons.login, 'Masuk atau daftar', () => auth(false)),
+        const SizedBox(height: 16),
+      ],
       setting(
         Icons.person_outline,
         'Edit profil',
@@ -327,16 +680,11 @@ class _AudiCoShellState extends State<AudiCoShell> {
               name: name,
               email: email,
               onSave: (n, e) async {
-                if (api.isAuthenticated) {
-                  try {
-                    await api.updateProfile(name: n, email: e);
-                  } catch (err) {
-                    debugPrint('Update profile error: $err');
-                  }
-                }
+                final updated = await api.updateProfile(name: n, email: e);
+                if (!mounted) return;
                 setState(() {
-                  name = n;
-                  email = e;
+                  name = updated.name;
+                  email = updated.email;
                 });
               },
             ),
@@ -344,14 +692,21 @@ class _AudiCoShellState extends State<AudiCoShell> {
         ),
       ),
       setting(
-        Icons.shield_outlined,
-        'Keamanan',
-        () => info(
+        Icons.lock_outline,
+        'Ubah kata sandi',
+        () => Navigator.push(
           context,
-          'Keamanan demo',
-          'Tidak ada autentikasi server. Kata sandi tidak disimpan. Jangan gunakan kredensial asli. Semua data sesi dihapus saat keluar.',
+          MaterialPageRoute<void>(
+            builder: (_) => ChangePasswordScreen(
+              onSubmit: (oldP, newP) => api.changePassword(
+                oldPassword: oldP,
+                newPassword: newP,
+              ),
+            ),
+          ),
         ),
       ),
+      setting(Icons.tune, 'Audio Mixer (Ambient & SFX)', _openAudioMixer),
       setting(
         Icons.workspace_premium_outlined,
         'Langganan AudiCo PRO',
@@ -363,16 +718,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
         () => setState(() => tab = 2),
       ),
       setting(Icons.library_music_outlined, 'Sound Pack tersimpan', saved),
-      setting(Icons.cloud_off_outlined, 'Mode offline', offlinePage),
-      setting(
-        Icons.help_outline,
-        'Pusat bantuan',
-        () => info(
-          context,
-          'Tentang AudiCo',
-          'Prototype lokal untuk menjelajahi audio komik. Audio bawaan dapat diputar; scan AI, overlay, autentikasi, dan pembayaran server belum tersedia.',
-        ),
-      ),
+      setting(Icons.layers_outlined, 'Perizinan Overlay & Layar', permissions),
       setting(Icons.logout, 'Keluar', logout),
       const SizedBox(height: 16),
       const Notice(
@@ -380,107 +726,312 @@ class _AudiCoShellState extends State<AudiCoShell> {
       ),
     ],
   );
-  void saved() => Navigator.push(
-    context,
-    MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('Sound Pack tersimpan')),
-        body: PageBody(
-          children: [
-            const Notice(
-              'Kepemilikan simulasi sesi ini, bukan unduhan premium. Tiga audio contoh sudah dibundel dalam aplikasi.',
+
+  Widget home() {
+    final quotaProgress = pro
+        ? 1.0
+        : (freeLimitMinutes > 0
+            ? ((remainingMinutes ?? freeLimitMinutes) / freeLimitMinutes).clamp(0.0, 1.0)
+            : 0.0);
+
+    final trackTitle = lastScan?.ambientTrack ?? audio.currentTrack ?? 'Belum ada deteksi';
+    final confidencePct = lastScan != null ? '${(lastScan!.confidence * 100).round()}%' : '-';
+
+    return PageBody(
+      children: [
+        if (!serverOnline) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.red.shade200),
             ),
-            const SizedBox(height: 20),
-            if (owned.isEmpty) const Text('Belum ada sound pack tersimpan'),
-            for (final p in SoundPack.catalog.where(
-              (p) => owned.contains(p.title),
-            ))
-              ListTile(
-                leading: Icon(p.icon),
-                title: Text(p.title),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => openPack(p),
-              ),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off, color: Colors.red.shade700, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Anda sedang offline. Fitur deteksi AI audio tidak tersedia.',
+                    style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _checkServerHealth,
+                  child: const Text('Coba lagi'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Brand(),
+            IconButton(
+              tooltip: 'Audio Mixer',
+              onPressed: _openAudioMixer,
+              icon: const Icon(Icons.tune),
+            ),
           ],
         ),
-      ),
-    ),
-  );
-  Widget home() => PageBody(
-    children: [
-      Row(
-        children: [
-          const Expanded(child: Brand()),
-          Stack(
-            children: [
-              IconButton(
-                onPressed: () => info(context, 'Notifikasi', 'Belum ada notifikasi baru.'),
-                icon: const Icon(Icons.notifications_none),
-              ),
-              Positioned(
-                right: 11,
-                top: 10,
-                child: Container(width: 7, height: 7, decoration: const BoxDecoration(color: AppTheme.lime, shape: BoxShape.circle)),
-              ),
-            ],
-          ),
-        ],
-      ),
-      const SizedBox(height: 24),
-      Heading('Hai, ${name.isEmpty ? 'Akmal' : name} 👋', subtitle: 'Siap menghidupkan suasana komikmu?'),
-      const SizedBox(height: 22),
-      if (!pro)
+        const SizedBox(height: 18),
+        Heading(
+          'Halo, ${name.isEmpty ? 'Pembaca' : name}',
+          subtitle: 'Hidupkan suasana setiap panel komikmu.',
+        ),
+        const SizedBox(height: 20),
         Panel(
-          dark: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Tag('AUDIO PRO'),
+              Row(
+                children: [
+                  Tag(pro ? 'AUDICO PRO' : 'PAKET GRATIS'),
+                  const Spacer(),
+                  Text(
+                    pro ? 'Scan tanpa batas' : 'Sisa kuota harian',
+                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                  ),
+                ],
+              ),
               const SizedBox(height: 14),
-              const Text('Masuk lebih dalam.', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              const Text('Scan tanpa batas + audio 3D', style: TextStyle(color: Colors.white70)),
-              const SizedBox(height: 14),
-              FilledButton(style: FilledButton.styleFrom(backgroundColor: AppTheme.lime, foregroundColor: AppTheme.green), onPressed: upgrade, child: const Text('Lihat PRO')),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      pro
+                          ? 'Tanpa batas / hari'
+                          : '${remainingMinutes ?? freeLimitMinutes} / $freeLimitMinutes menit',
+                      style: const TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.green,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      scanActive ? 'Overlay aktif' : (analyzingPanel ? 'Menganalisis...' : 'Siap memindai'),
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: quotaProgress,
+                  minHeight: 8,
+                  backgroundColor: const Color(0xFFE6EEE1),
+                  color: AppTheme.green,
+                ),
+              ),
             ],
           ),
         ),
-      if (!pro) const SizedBox(height: 16),
-      Panel(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [const Expanded(child: Text('Sesi AI kamu', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))), Tag(pro ? 'PRO' : 'GRATIS')]),
-          if (pro) const Padding(padding: EdgeInsets.only(top: 8), child: Text('AudiCo PRO • demo', style: TextStyle(color: AppTheme.muted, fontSize: 12))),
-          const SizedBox(height: 16),
-          Row(children: [Expanded(child: Text(pro ? 'Tanpa batas / hari' : '15 menit / hari', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: AppTheme.green))), const SizedBox(width: 8), Flexible(child: Text(scanActive ? 'Scan aktif' : 'Sesi belum dimulai', textAlign: TextAlign.end, style: const TextStyle(color: AppTheme.muted, fontSize: 12)))]),
+        const SizedBox(height: 16),
+
+        // Tombol scan nyata: MediaProjection di Android, atau Scan Panel Komik (Gemini 2.5 Flash) di Web
+        if (screenScanner.isNativeAndroid) ...[
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _toggleNativeScreenScan,
+              icon: Icon(scanActive ? Icons.stop : Icons.center_focus_strong),
+              label: Text(
+                scanActive ? 'Hentikan scan layar' : 'Aktifkan scan layar (Overlay)',
+              ),
+            ),
+          ),
+        ] else ...[
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: analyzingPanel ? null : _scanPanelFromImagePicker,
+              icon: analyzingPanel
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.document_scanner_outlined),
+              label: Text(
+                analyzingPanel
+                    ? 'Menganalisis panel via Gemini AI...'
+                    : 'Scan gambar panel komik (AI)',
+              ),
+            ),
+          ),
+        ],
+
+        if (scannerError != null) ...[
           const SizedBox(height: 12),
-          ClipRRect(borderRadius: BorderRadius.circular(8), child: LinearProgressIndicator(value: pro ? 1 : (scanActive ? .28 : 0), minHeight: 8, backgroundColor: const Color(0xFFE6EEE1), color: AppTheme.green)),
-        ]),
-      ),
-      const SizedBox(height: 16),
-      SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: () => setState(() => scanActive = !scanActive), icon: Icon(scanActive ? Icons.stop : Icons.center_focus_strong), label: Text(scanActive ? 'Hentikan scan' : 'Aktifkan scan'))),
-      const SizedBox(height: 12),
-      Panel(child: Row(children: [Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: const Color(0xFFEAF0E5), borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.cloud_done_outlined, color: AppTheme.green)), const SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Server AI', style: TextStyle(fontWeight: FontWeight.bold)), const SizedBox(height: 4), Text(scanActive ? 'Mengirim frame ke Server AI' : 'Siap memproses panel komik', style: const TextStyle(color: AppTheme.muted, fontSize: 12))])), Column(crossAxisAlignment: CrossAxisAlignment.end, children: [const Text('Latensi', style: TextStyle(color: AppTheme.muted, fontSize: 11)), Text('$aiLatencyMs ms', style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.green))])])),
-      if (offline) ...[const SizedBox(height: 16), const Notice('Simulasi offline aktif • Scan AI tidak tersedia, audio lokal tetap tersedia.')],
-      const SizedBox(height: 26),
-      const Text('Suasana terakhir', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 6),
-      const Text('Preview audio yang pernah terdeteksi', style: TextStyle(color: AppTheme.muted)),
-      const SizedBox(height: 12),
-      Panel(child: Row(children: [Container(width: 54, height: 54, decoration: BoxDecoration(color: const Color(0xFFEAF0E5), borderRadius: BorderRadius.circular(14)), child: const Icon(Icons.grain, color: AppTheme.green, size: 28)), const SizedBox(width: 14), const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Hujan di kota', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)), SizedBox(height: 5), Text('Ambient · 02:14', style: TextStyle(color: AppTheme.muted, fontSize: 12)), SizedBox(height: 6), Tag('AI 96%')])), IconButton(onPressed: () {}, icon: const Icon(Icons.play_circle_fill, color: AppTheme.green, size: 34))])),
-      const SizedBox(height: 18),
-      OutlinedButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.headphones), label: const Text('Jelajahi sound pack')),
-      const SizedBox(height: 12),
-      const Notice('Mode demo • Latensi adalah indikator simulasi. Server AI, overlay, dan perekaman layar belum terhubung.'),
-      TextButton(onPressed: offlinePage, child: const Text('Coba mode offline')),
-    ],
-  );
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.red.shade200),
+            ),
+            child: Text(
+              scannerError!,
+              style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 12),
+        Panel(
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: serverOnline ? const Color(0xFFEAF0E5) : Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  serverOnline ? Icons.cloud_done_outlined : Icons.cloud_off,
+                  color: serverOnline ? AppTheme.green : Colors.red.shade700,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Server AI (Gemini Flash)',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      !serverOnline
+                          ? 'Server tidak terhubung'
+                          : (analyzingPanel
+                              ? 'Memproses frame panel komik...'
+                              : 'Soundpack Original • 14 audio siap'),
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text('Latensi', style: TextStyle(color: AppTheme.muted, fontSize: 11)),
+                  Text(
+                    aiLatencyMs != null ? '$aiLatencyMs ms' : '-',
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.green),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        const Text(
+          'Suasana terdeteksi',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Audio latar aktif dari hasil pemindaian AI',
+          style: TextStyle(color: AppTheme.muted),
+        ),
+        const SizedBox(height: 12),
+        Panel(
+          child: Row(
+            children: [
+              Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF0E5),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  audio.isPlaying ? Icons.graphic_eq : Icons.music_note,
+                  color: AppTheme.green,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      trackTitle,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      lastScan != null
+                          ? 'Mood: ${lastScan!.mood} · Latar: ${lastScan!.weatherOrSetting}'
+                          : 'Pindai panel komik untuk memutar audio otomatis',
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    ),
+                    if (lastScan != null) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Tag('AI $confidencePct'),
+                          if (lastScan!.sfxTracks.isNotEmpty)
+                            Tag('SFX: ${lastScan!.sfxTracks.join(", ")}'),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: _toggleAudioPlayback,
+                icon: Icon(
+                  audio.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill,
+                  color: AppTheme.green,
+                  size: 36,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        OutlinedButton.icon(
+          onPressed: () => setState(() => tab = 1),
+          icon: const Icon(Icons.headphones),
+          label: const Text('Jelajahi sound pack'),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!entered) {
-      return WelcomeScreen(
-        onAuth: auth,
-        onGuest: () => setState(() => entered = true),
+    if (restoringSession) {
+      return const Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Brand(),
+              SizedBox(height: 20),
+              CircularProgressIndicator(),
+            ],
+          ),
+        ),
       );
+    }
+    if (!entered) {
+      return WelcomeScreen(onAuth: auth);
     }
     return Scaffold(
       body: SafeArea(
@@ -494,7 +1045,12 @@ class _AudiCoShellState extends State<AudiCoShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
+        onDestinationSelected: (i) {
+          setState(() => tab = i);
+          if (i == 0 || i == 2 || i == 3) {
+            syncUserData();
+          }
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),

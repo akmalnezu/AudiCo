@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../services/screen_scanner_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/design.dart';
 
 class WelcomeScreen extends StatelessWidget {
-  const WelcomeScreen({super.key, required this.onAuth, required this.onGuest});
+  const WelcomeScreen({super.key, required this.onAuth});
   final ValueChanged<bool> onAuth;
-  final VoidCallback onGuest;
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: AppTheme.green,
@@ -73,7 +73,7 @@ class WelcomeScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 18),
                 const Text(
-                  'Temukan suasana di setiap panel. Jelajahi pengalaman audio komik dalam demo AudiCo.',
+                  'Temukan suasana di setiap panel komik secara real-time dengan AI.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.white70, height: 1.6),
                 ),
@@ -90,11 +90,6 @@ class WelcomeScreen extends StatelessWidget {
                   style: TextButton.styleFrom(foregroundColor: Colors.white),
                   onPressed: () => onAuth(false),
                   child: const Text('Sudah punya akun? Masuk'),
-                ),
-                TextButton(
-                  style: TextButton.styleFrom(foregroundColor: AppTheme.lime),
-                  onPressed: onGuest,
-                  child: const Text('Jelajahi demo'),
                 ),
               ],
             ),
@@ -199,18 +194,6 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
                 validator: (v) => v!.length < 8 ? 'Minimal 8 karakter.' : null,
               ),
-              if (!register)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => info(
-                      context,
-                      'Pemulihan belum tersedia',
-                      'Demo ini tidak memiliki server akun atau layanan email pemulihan.',
-                    ),
-                    child: const Text('Lupa kata sandi?'),
-                  ),
-                ),
               if (errorMsg != null) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -274,50 +257,47 @@ class _AuthScreenState extends State<AuthScreen> {
             ],
           ),
         ),
-        if (!register) ...[
-          const SizedBox(height: 12),
-          const Center(
-            child: Text('atau', style: TextStyle(color: AppTheme.muted)),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => info(
-              context,
-              'Google belum tersedia',
-              'Provider Google belum dikonfigurasi. Gunakan formulir demo untuk menjelajahi UI.',
-            ),
-            icon: const Icon(Icons.public),
-            label: const Text('Lanjutkan dengan Google'),
-          ),
-        ],
         TextButton(
           onPressed: () => setState(() {
             register = !register;
+            errorMsg = null;
             _form.currentState?.reset();
           }),
           child: Text(
             register ? 'Sudah punya akun? Masuk' : 'Belum punya akun? Daftar',
           ),
         ),
+        const SizedBox(height: 8),
         const Notice(
-          'DEMO LOKAL • Bukan autentikasi aman. Gunakan kata sandi contoh, bukan kata sandi asli. Identitas hanya ada selama sesi; kata sandi tidak disimpan.',
-        ),
-        TextButton(
-          onPressed: () => info(
-            context,
-            'Privasi demo',
-            'Tidak ada akun server, pembayaran, atau tangkapan layar yang dikirim. Data sesi dihapus saat keluar atau aplikasi ditutup.',
-          ),
-          child: const Text('Kebijakan privasi & syarat demo'),
+          'Privasi terjaga • Tangkapan layar panel komik hanya diproses sementara di RAM server AI dan tidak pernah disimpan.',
         ),
       ],
     ),
   );
 }
 
-class PermissionsScreen extends StatelessWidget {
+class PermissionsScreen extends StatefulWidget {
   const PermissionsScreen({super.key, required this.onContinue});
   final VoidCallback onContinue;
+  @override
+  State<PermissionsScreen> createState() => _PermissionsScreenState();
+}
+
+class _PermissionsScreenState extends State<PermissionsScreen> {
+  final _scanner = ScreenScannerService();
+  bool _overlayGranted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshPermissions();
+  }
+
+  Future<void> _refreshPermissions() async {
+    final granted = await _scanner.hasOverlayPermission();
+    if (mounted) setState(() => _overlayGranted = granted);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Perizinan')),
@@ -327,67 +307,81 @@ class PermissionsScreen extends StatelessWidget {
         const SizedBox(height: 24),
         const Heading(
           'Siapkan AudiCo',
-          subtitle: 'Dua izin untuk pengalaman membaca yang menyatu.',
+          subtitle: 'Izin sistem agar AudiCo dapat memindai panel komik dan menampilkan kontrol melayang.',
         ),
         const SizedBox(height: 24),
-        for (final item in [
-          (
-            Icons.picture_in_picture_alt,
-            'Tampil di atas aplikasi lain',
-            'Kontrol audio tanpa meninggalkan komik.',
-          ),
-          (
-            Icons.screenshot_monitor,
-            'Perekaman layar',
-            'Membaca suasana panel saat pemindaian aktif.',
-          ),
-        ]) ...[
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(item.$1, color: AppTheme.green),
-                    const SizedBox(width: 10),
-                    const Tag('WAJIB'),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  item.$2,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(item.$3),
-                const SizedBox(height: 12),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.picture_in_picture_alt, color: AppTheme.green),
+                  const SizedBox(width: 10),
+                  Tag(_overlayGranted ? 'AKTIF' : 'IZIN OVERLAY'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Tampil di atas aplikasi lain',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text('Menampilkan kontrol audio melayang saat membaca di aplikasi komik.'),
+              const SizedBox(height: 12),
+              if (_scanner.isNativeAndroid)
+                OutlinedButton(
+                  onPressed: () async {
+                    await _scanner.requestOverlayPermission();
+                    await _refreshPermissions();
+                  },
+                  child: Text(_overlayGranted ? 'Izin sudah aktif' : 'Buka Pengaturan Overlay'),
+                )
+              else
                 const Text(
-                  'Belum diberikan • integrasi native belum tersedia',
+                  'Pada versi Web, pemindaian dilakukan langsung dengan memilih gambar panel komik.',
                   style: TextStyle(color: AppTheme.muted, fontSize: 12),
                 ),
-                TextButton(
-                  onPressed: () => info(
-                    context,
-                    'Izin belum tersedia',
-                    'Prototype ini tidak meminta atau memberikan izin sistem. Lanjutkan demo untuk mencoba audio lokal; tidak ada overlay atau perekaman layar nyata.',
-                  ),
-                  child: const Text('Tentang izin'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.screenshot_monitor, color: AppTheme.green),
+                  SizedBox(width: 10),
+                  Tag('MEDIAPROJECTION'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Perekaman layar & Notifikasi',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text('Izin perekaman layar akan diminta oleh sistem Android saat tombol "Aktifkan scan" ditekan.'),
+              if (_scanner.isNativeAndroid) ...[
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  onPressed: () => _scanner.requestNotificationPermission(),
+                  child: const Text('Izinkan Notifikasi Media'),
                 ),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: 16),
-        ],
+        ),
+        const SizedBox(height: 16),
         const Notice(
-          'Privasi kamu penting. Demo tidak menangkap layar atau membaca aplikasi lain. Scan AI, overlay, dan izin native belum diimplementasikan.',
+          'Privasi terjamin • Gambar layar hanya diproses sementara di RAM server AI dan langsung dihapus setelah suasana terdeteksi.',
         ),
         const SizedBox(height: 24),
         FilledButton(
-          onPressed: onContinue,
-          child: const Text('Lanjutkan demo tanpa izin'),
+          onPressed: widget.onContinue,
+          child: const Text('Lanjutkan ke Beranda'),
         ),
       ],
     ),

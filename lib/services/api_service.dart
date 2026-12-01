@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -85,15 +86,49 @@ class ApiPayment {
     required this.transactionStatus,
     required this.createdAt,
     this.paymentType,
+    this.paymentChannel,
     this.paidAt,
     this.title,
+    this.vaNumber,
+    this.bank,
+    this.billerCode,
+    this.billKey,
+    this.qrUrl,
+    this.qrString,
+    this.deeplinkUrl,
+    this.paymentCode,
+    this.store,
+    this.expiryTime,
+    this.instructions = const [],
   });
   final String id, orderId, transactionStatus;
   final int grossAmount;
   final String? paymentType;
+  final String? paymentChannel;
   final DateTime createdAt;
   final DateTime? paidAt;
   final String? title;
+  final String? vaNumber;
+  final String? bank;
+  final String? billerCode;
+  final String? billKey;
+  final String? qrUrl;
+  final String? qrString;
+  final String? deeplinkUrl;
+  final String? paymentCode;
+  final String? store;
+  final String? expiryTime;
+  final List<String> instructions;
+
+  bool get isPaid =>
+      transactionStatus == 'settlement' ||
+      transactionStatus == 'capture' ||
+      transactionStatus == 'paid';
+
+  bool get isFailed =>
+      transactionStatus == 'expire' ||
+      transactionStatus == 'cancel' ||
+      transactionStatus == 'deny';
 
   factory ApiPayment.fromJson(Map<String, dynamic> json) => ApiPayment(
     id: json['id'] as String,
@@ -101,9 +136,24 @@ class ApiPayment {
     grossAmount: json['gross_amount'] as int,
     transactionStatus: json['transaction_status'] as String,
     paymentType: json['payment_type'] as String?,
+    paymentChannel: json['payment_channel'] as String?,
     createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
     paidAt: json['paid_at'] != null ? DateTime.tryParse(json['paid_at'] as String) : null,
     title: json['title'] as String?,
+    vaNumber: json['va_number'] as String?,
+    bank: json['bank'] as String?,
+    billerCode: json['biller_code'] as String?,
+    billKey: json['bill_key'] as String?,
+    qrUrl: json['qr_url'] as String?,
+    qrString: json['qr_string'] as String?,
+    deeplinkUrl: json['deeplink_url'] as String?,
+    paymentCode: json['payment_code'] as String?,
+    store: json['store'] as String?,
+    expiryTime: json['expiry_time'] as String?,
+    instructions: (json['instructions'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        const [],
   );
 }
 
@@ -196,6 +246,76 @@ class ApiScene {
   );
 }
 
+class ApiPanelScanResult {
+  const ApiPanelScanResult({
+    required this.soundpack,
+    required this.weatherOrSetting,
+    required this.mood,
+    required this.sfxTriggers,
+    required this.confidence,
+    required this.ambientTrack,
+    required this.ambientAssetPath,
+    required this.sfxTracks,
+    required this.sfxAssetPaths,
+    required this.shouldSwitch,
+    required this.transitionType,
+    required this.fadeDurationMs,
+    required this.fallback,
+    this.message,
+    this.latencyMs = 0,
+  });
+
+  final String soundpack;
+  final String weatherOrSetting;
+  final String mood;
+  final List<String> sfxTriggers;
+  final double confidence;
+  final String ambientTrack;
+  final String ambientAssetPath;
+  final List<String> sfxTracks;
+  final List<String> sfxAssetPaths;
+  final bool shouldSwitch;
+  final String transitionType;
+  final int fadeDurationMs;
+  final bool fallback;
+  final String? message;
+  final int latencyMs;
+
+  factory ApiPanelScanResult.fromJson(
+    Map<String, dynamic> json, {
+    int latencyMs = 0,
+  }) {
+    final analysis = (json['analysis'] as Map<String, dynamic>?) ?? const {};
+    return ApiPanelScanResult(
+      soundpack: json['soundpack'] as String? ?? 'Original',
+      weatherOrSetting: analysis['weather_or_setting'] as String? ?? 'none',
+      mood: analysis['mood'] as String? ?? 'neutral',
+      sfxTriggers: (analysis['sfx_triggers'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      confidence: (analysis['confidence'] as num?)?.toDouble() ?? 0.0,
+      ambientTrack: json['ambient_track'] as String? ?? 'WarmPad_Standby',
+      ambientAssetPath: json['ambient_asset_path'] as String? ??
+          'assets/audio/Original/WarmPad_Standby.mp3',
+      sfxTracks: (json['sfx_tracks'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      sfxAssetPaths: (json['sfx_asset_paths'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      shouldSwitch: json['should_switch'] as bool? ?? false,
+      transitionType: json['transition_type'] as String? ?? 'none',
+      fadeDurationMs: (json['fade_duration_ms'] as num?)?.toInt() ?? 700,
+      fallback: json['fallback'] as bool? ?? false,
+      message: json['message'] as String?,
+      latencyMs: latencyMs,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
@@ -213,6 +333,8 @@ class ApiService {
   String? _token;
 
   bool get isAuthenticated => _token != null;
+  String? get token => _token;
+  void setToken(String? value) => _token = value;
 
   Map<String, String> get _headers => {
     'Content-Type': 'application/json',
@@ -238,7 +360,7 @@ class ApiService {
         _ => _client.post(uri, headers: _headers, body: jsonEncode(body)),
       }.timeout(const Duration(seconds: 10));
     } catch (_) {
-      throw ApiException('Server tidak dapat dijangkau. Menggunakan mode demo.');
+      throw ApiException('Server backend tidak dapat dijangkau ($baseUrl). Pastikan server aktif.');
     }
 
     if (response.body.isEmpty) return <String, dynamic>{};
@@ -320,14 +442,16 @@ class ApiService {
     return data.map((e) => ApiSubscriptionPlan.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// Upgrade ke PRO. Mengembalikan detail transaksi.
+  /// Upgrade ke PRO (Midtrans Core API in-app).
   Future<ApiPayment> upgradeToPro({
     required String planId,
-    String paymentMethod = 'QRIS',
+    String paymentMethod = 'qris',
+    String? paymentChannel,
   }) async {
     final data = await _request('POST', '/api/subscription/upgrade', {
       'plan_id': planId,
       'payment_method': paymentMethod,
+      if (paymentChannel != null) 'payment_channel': paymentChannel,
     }) as Map<String, dynamic>;
     return ApiPayment.fromJson(data);
   }
@@ -351,16 +475,22 @@ class ApiService {
     return data.map((e) => ApiOwnedPack.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// Beli Sound Pack. Mengembalikan detail transaksi.
+  /// Beli Sound Pack (Midtrans Core API in-app).
   Future<ApiPayment> buySoundPack({
     required String packId,
-    String paymentMethod = 'QRIS',
+    String paymentMethod = 'qris',
+    String? paymentChannel,
   }) async {
     final data = await _request('POST', '/api/sound-packs/$packId/buy', {
       'payment_method': paymentMethod,
+      if (paymentChannel != null) 'payment_channel': paymentChannel,
     }) as Map<String, dynamic>;
     return ApiPayment.fromJson(data);
   }
+
+  /// URL proxy gambar QR Midtrans lewat backend agar aman dari CORS di Flutter Web.
+  String qrProxyUrl(String qrUrl) =>
+      '$baseUrl/api/payments/qr-proxy?url=${Uri.encodeQueryComponent(qrUrl)}';
 
   // -------------------------------------------------------------------------
   // Payments
@@ -375,6 +505,12 @@ class ApiService {
   /// Detail satu transaksi berdasarkan [paymentId].
   Future<ApiPayment> getPayment(String paymentId) async {
     final data = await _request('GET', '/api/payments/$paymentId') as Map<String, dynamic>;
+    return ApiPayment.fromJson(data);
+  }
+
+  /// Sinkronisasi status pembayaran langsung ke Midtrans Sandbox API.
+  Future<ApiPayment> syncPaymentStatus(String orderId) async {
+    final data = await _request('POST', '/api/payments/$orderId/sync') as Map<String, dynamic>;
     return ApiPayment.fromJson(data);
   }
 
@@ -409,6 +545,65 @@ class ApiService {
   Future<List<ApiScene>> getScenes() async {
     final data = await _request('GET', '/api/scenes') as List<dynamic>;
     return data.map((e) => ApiScene.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  /// Cek koneksi & latensi server backend nyata (`GET /health`).
+  /// Mengembalikan latensi dalam milidetik jika online, atau `null` jika offline.
+  Future<int?> checkHealth() async {
+    final sw = Stopwatch()..start();
+    try {
+      final res = await _client
+          .get(Uri.parse('$baseUrl/health'))
+          .timeout(const Duration(seconds: 4));
+      sw.stop();
+      return res.statusCode == 200 ? sw.elapsedMilliseconds : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Kirim gambar panel komik nyata ke `POST /api/scanner/analyze-panel` (Gemini 2.5 Flash).
+  Future<ApiPanelScanResult> analyzePanel({
+    required Uint8List imageBytes,
+    required String filename,
+    String? currentTrack,
+  }) async {
+    final sw = Stopwatch()..start();
+    final uri = Uri.parse('$baseUrl/api/scanner/analyze-panel');
+    final req = http.MultipartRequest('POST', uri);
+    if (_token != null) {
+      req.headers['Authorization'] = 'Bearer $_token';
+    }
+    if (currentTrack != null && currentTrack.isNotEmpty) {
+      req.fields['current_track'] = currentTrack;
+    }
+    req.files.add(
+      http.MultipartFile.fromBytes(
+        'image',
+        imageBytes,
+        filename: filename.isNotEmpty ? filename : 'panel.jpg',
+      ),
+    );
+
+    late http.Response response;
+    try {
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 45));
+      response = await http.Response.fromStream(streamed);
+    } catch (e) {
+      throw ApiException('Gagal mengirim panel komik ke Server AI: $e');
+    }
+    sw.stop();
+
+    final decoded = response.body.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw ApiException(
+        decoded['detail']?.toString() ?? 'Analisis panel gagal',
+        statusCode: response.statusCode,
+      );
+    }
+    return ApiPanelScanResult.fromJson(decoded, latencyMs: sw.elapsedMilliseconds);
   }
 
   /// Ambil nilai satu pengaturan aplikasi (mis. 'free_ai_minutes').

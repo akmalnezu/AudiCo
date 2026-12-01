@@ -1,20 +1,186 @@
+import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 
+/// Audio Engine nyata AudiCo:
+/// - Dual-player (`_ambientA` & `_ambientB`) untuk crossfade mulus antar-ambient loop.
+/// - Player terpisah (`_sfxPlayer`) untuk one-shot SFX pertarungan menumpuk di atas ambient.
 class AudioService {
-  AudioService() : _player = AudioPlayer() {
-    _player.setReleaseMode(ReleaseMode.loop);
+  AudioService()
+    : _ambientA = AudioPlayer(),
+      _ambientB = AudioPlayer(),
+      _sfxPlayer = AudioPlayer() {
+    _configurePlayers();
   }
 
-  final AudioPlayer _player;
+  final AudioPlayer _ambientA;
+  final AudioPlayer _ambientB;
+  final AudioPlayer _sfxPlayer;
 
+  Future<void> _configurePlayers() async {
+    // Nonaktifkan rebutan AudioFocus di Android agar dual-player crossfade,
+    // one-shot SFX, dan pemutaran di background (di atas aplikasi komik) tetap bersuara.
+    final ctx = AudioContext(
+      android: AudioContextAndroid(
+        isSpeakerphoneOn: false,
+        stayAwake: true,
+        contentType: AndroidContentType.music,
+        usageType: AndroidUsageType.media,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+    );
+    await _ambientA.setAudioContext(ctx);
+    await _ambientB.setAudioContext(ctx);
+    await _sfxPlayer.setAudioContext(ctx);
+    await _ambientA.setReleaseMode(ReleaseMode.loop);
+    await _ambientB.setReleaseMode(ReleaseMode.loop);
+    await _sfxPlayer.setReleaseMode(ReleaseMode.stop);
+  }
+
+  bool _useA = true;
+  String? _currentTrack;
+  bool _playing = false;
+  double _ambientVolume = 0.85;
+  double _sfxVolume = 1.0;
+
+  String? get currentTrack => _currentTrack;
+  bool get isPlaying => _playing;
+  double get ambientVolume => _ambientVolume;
+  double get sfxVolume => _sfxVolume;
+
+  AudioPlayer get _activePlayer => _useA ? _ambientA : _ambientB;
+  AudioPlayer get _standbyPlayer => _useA ? _ambientB : _ambientA;
+
+  /// Konversi nama track soundpack Original menjadi path relatif `AssetSource`
+  /// (AudioPlayers otomatis menambahkan prefix `assets/`).
+  String assetForOriginalTrack(String trackName) {
+    final cleaned = trackName.trim();
+    if (cleaned.startsWith('assets/')) {
+      return cleaned.substring('assets/'.length);
+    }
+    if (cleaned.endsWith('.mp3')) {
+      return 'audio/Original/$cleaned';
+    }
+    return 'audio/Original/$cleaned.mp3';
+  }
+
+  /// Kompatibilitas untuk preview Marketplace.
   String assetForScene(String scene) {
-    if (scene == 'Hutan Senja') return 'audio/Forest.mp3';
-    if (scene == 'Malam') return 'audio/Night.mp3';
-    return 'audio/Rain.mp3';
+    switch (scene) {
+      case 'Hutan Senja':
+        return 'audio/Original/Forest_Sound.mp3';
+      case 'Malam':
+        return 'audio/Original/Night_Ambience.mp3';
+      case 'Hujan di Kota':
+        return 'audio/Original/Rain.mp3';
+      default:
+        return assetForOriginalTrack(scene);
+    }
   }
 
-  Future<void> playScene(String scene) =>
-      _player.play(AssetSource(assetForScene(scene)));
-  Future<void> pause() => _player.pause();
-  Future<void> dispose() => _player.dispose();
+  Future<void> playScene(String scene) async {
+    await crossfadeToTrack(scene, fadeDurationMs: 400, force: true);
+  }
+
+  /// Perpindahan mulus tanpa menimpa suara:
+  /// fade-out track lama -> stop -> fade-in track baru.
+  Future<void> crossfadeToTrack(
+    String trackName, {
+    int fadeDurationMs = 700,
+    bool force = false,
+  }) async {
+    if (!force && _currentTrack == trackName && _playing) return;
+
+    final source = AssetSource(assetForScene(trackName));
+    final outgoing = _activePlayer;
+    final incoming = _standbyPlayer;
+    final halfMs = (fadeDurationMs / 2).round().clamp(150, 600);
+    final steps = (halfMs / 35).round().clamp(4, 18);
+    final stepDelay = Duration(milliseconds: (halfMs / steps).round());
+
+    try {
+      // 1. Fade-out halus track lama sampai senyap, lalu hentikan total (tanpa tumpang tindih)
+      if (_playing) {
+        for (var i = steps - 1; i >= 0; i--) {
+          await outgoing.setVolume(_ambientVolume * (i / steps));
+          await Future<void>.delayed(stepDelay);
+        }
+      }
+      await outgoing.stop();
+
+      // 2. Mulai track baru dari volume 0 lalu fade-in halus ke target volume
+      await incoming.stop();
+      await incoming.setVolume(0.0);
+      await incoming.play(source);
+
+      for (var i = 1; i <= steps; i++) {
+        await incoming.setVolume(_ambientVolume * (i / steps));
+        await Future<void>.delayed(stepDelay);
+      }
+
+      _useA = !_useA;
+      _currentTrack = trackName;
+      _playing = true;
+    } catch (e) {
+      debugPrint('AudiCo AudioService transition error ($trackName): $e');
+    }
+  }
+
+  /// Putar one-shot SFX singkat dengan menurunkan volume ambient sementara agar tidak bertabrakan.
+  Future<void> playSfxTracks(List<String> sfxTracks) async {
+    if (sfxTracks.isEmpty) return;
+    if (_playing) {
+      await _activePlayer.setVolume(_ambientVolume * 0.3);
+    }
+    for (final sfx in sfxTracks) {
+      try {
+        await _sfxPlayer.stop();
+        await _sfxPlayer.setVolume(_sfxVolume);
+        await _sfxPlayer.play(AssetSource(assetForOriginalTrack(sfx)));
+        await Future<void>.delayed(const Duration(milliseconds: 650));
+      } catch (e) {
+        debugPrint('AudiCo SFX error ($sfx): $e');
+      }
+    }
+    if (_playing) {
+      await _activePlayer.setVolume(_ambientVolume);
+    }
+  }
+
+  Future<void> setAmbientVolume(double value) async {
+    _ambientVolume = value.clamp(0.0, 1.0);
+    if (_playing) {
+      await _activePlayer.setVolume(_ambientVolume);
+    }
+  }
+
+  Future<void> setSfxVolume(double value) async {
+    _sfxVolume = value.clamp(0.0, 1.0);
+    await _sfxPlayer.setVolume(_sfxVolume);
+  }
+
+  Future<void> pause() async {
+    await _activePlayer.pause();
+    _playing = false;
+  }
+
+  Future<void> resume() async {
+    if (_currentTrack != null) {
+      await _activePlayer.resume();
+      _playing = true;
+    }
+  }
+
+  Future<void> stop() async {
+    await _ambientA.stop();
+    await _ambientB.stop();
+    await _sfxPlayer.stop();
+    _playing = false;
+  }
+
+  Future<void> dispose() async {
+    await _ambientA.dispose();
+    await _ambientB.dispose();
+    await _sfxPlayer.dispose();
+  }
 }
