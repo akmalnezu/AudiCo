@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'onboarding.dart';
 import 'shop_flow.dart';
 import 'account_flow.dart';
+import 'soundpack_settings_screen.dart';
 import '../theme/app_theme.dart';
 import '../models/sound_pack.dart';
 import '../widgets/design.dart';
@@ -32,6 +33,8 @@ class _AudiCoShellState extends State<AudiCoShell> {
 
   final orders = <DemoOrder>[];
   final owned = <String>{};
+  final activePackIds = <String>{'origin'};
+  final _manuallyDisabledPackIds = <String>{};
   bool pro = false;
   DateTime? proEndsAt;
 
@@ -167,6 +170,14 @@ class _AudiCoShellState extends State<AudiCoShell> {
         owned.clear();
         for (final op in ownedPacks) {
           owned.add(op.title);
+          // Otomatis aktifkan soundpack premium yang dimiliki ke Merged Pool
+          // kecuali user sengaja menonaktifkannya di Pengaturan Soundpack
+          for (final pack in SoundPack.catalog) {
+            if (pack.title.toLowerCase() == op.title.toLowerCase() &&
+                !_manuallyDisabledPackIds.contains(pack.id)) {
+              activePackIds.add(pack.id);
+            }
+          }
         }
       });
     } catch (e) {
@@ -206,12 +217,13 @@ class _AudiCoShellState extends State<AudiCoShell> {
         imageBytes: bytes,
         filename: filename,
         currentTrack: audio.currentTrack,
+        activePackIds: activePackIds.toList(),
       );
       if (!mounted) return;
 
       debugPrint(
-        '[AudiCo] Panel analyzed: track=${res.ambientTrack} conf=${res.confidence} '
-        'switch=${res.shouldSwitch} fallback=${res.fallback} msg=${res.message}',
+        '[AudiCo] Panel analyzed: pack=${res.resolvedPackId} track=${res.ambientTrack} '
+        'conf=${res.confidence} switch=${res.shouldSwitch} fallback=${res.fallback} msg=${res.message}',
       );
       setState(() {
         lastScan = res;
@@ -222,16 +234,20 @@ class _AudiCoShellState extends State<AudiCoShell> {
         }
       });
 
-      // Terapkan transisi audio nyata (crossfade ambient + overlay one-shot SFX)
+      // Terapkan transisi audio nyata (smooth fade ambient + overlay one-shot SFX)
       if (res.shouldSwitch || audio.currentTrack == null) {
         await audio.crossfadeToTrack(
           res.ambientTrack,
+          assetPath: res.ambientAssetPath,
           fadeDurationMs: res.fadeDurationMs,
           force: audio.currentTrack == null,
         );
       }
       if (res.sfxTracks.isNotEmpty) {
-        await audio.playSfxTracks(res.sfxTracks);
+        await audio.playSfxTracks(
+          res.sfxTracks,
+          assetPaths: res.sfxAssetPaths,
+        );
         if (pro) {
           await screenScanner.triggerHaptic();
         }
@@ -287,13 +303,14 @@ class _AudiCoShellState extends State<AudiCoShell> {
 
     _scanSessionStart = DateTime.now();
 
-    // Mulai latar WarmPad_Standby segera setelah izin MediaProjection disetujui
+    // Mulai latar santai netral (Chill_Standby_Neutral) segera setelah izin MediaProjection disetujui
     await audio.crossfadeToTrack(
-      'WarmPad_Standby',
+      'Chill_Standby_Neutral',
+      assetPath: 'assets/audio/Original/Chill_Standby_Neutral.mp3',
       fadeDurationMs: 400,
       force: true,
     );
-    await screenScanner.updateOverlayText('WarmPad_Standby');
+    await screenScanner.updateOverlayText('Chill_Standby_Neutral');
 
     if (mounted) {
       setState(() {
@@ -362,7 +379,12 @@ class _AudiCoShellState extends State<AudiCoShell> {
     } else if (audio.currentTrack != null) {
       await audio.resume();
     } else {
-      await audio.crossfadeToTrack('WarmPad_Standby', fadeDurationMs: 400, force: true);
+      await audio.crossfadeToTrack(
+        'Chill_Standby_Neutral',
+        assetPath: 'assets/audio/Original/Chill_Standby_Neutral.mp3',
+        fadeDurationMs: 400,
+        force: true,
+      );
     }
     if (mounted) setState(() {});
   }
@@ -504,6 +526,10 @@ class _AudiCoShellState extends State<AudiCoShell> {
         email = '';
         orders.clear();
         owned.clear();
+        _manuallyDisabledPackIds.clear();
+        activePackIds
+          ..clear()
+          ..add('origin');
         pro = false;
         proEndsAt = null;
         lastScan = null;
@@ -513,42 +539,32 @@ class _AudiCoShellState extends State<AudiCoShell> {
     }
   }
 
-  void saved() => Navigator.push(
+  void openSoundpackSettings() => Navigator.push(
     context,
     MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('Sound Pack tersimpan')),
-        body: PageBody(
-          children: [
-            const Panel(
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.music_note, color: AppTheme.green),
-                title: Text('Original (Bawaan)', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('10 Ambient Loop + 4 Combat SFX • Aktif'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (owned.isEmpty)
-              const Notice('Belum ada Sound Pack tambahan dari Marketplace.')
-            else
-              for (final t in owned)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Panel(
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.library_music, color: AppTheme.green),
-                      title: Text(t, style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: const Text('Dimiliki • Tersimpan di akun'),
-                    ),
-                  ),
-                ),
-          ],
-        ),
+      builder: (c) => SoundpackSettingsScreen(
+        ownedTitles: owned,
+        activePackIds: activePackIds,
+        onTogglePack: (packId, enabled) {
+          setState(() {
+            if (enabled) {
+              _manuallyDisabledPackIds.remove(packId);
+              activePackIds.add(packId);
+            } else {
+              _manuallyDisabledPackIds.add(packId);
+              activePackIds.remove(packId);
+            }
+          });
+        },
+        onOpenMarketplace: (pack) {
+          Navigator.pop(c);
+          openPack(pack);
+        },
       ),
     ),
   );
+
+  void saved() => openSoundpackSettings();
 
   void _openAudioMixer() => showModalBottomSheet<void>(
     context: context,
@@ -717,7 +733,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
         'Riwayat transaksi',
         () => setState(() => tab = 2),
       ),
-      setting(Icons.library_music_outlined, 'Sound Pack tersimpan', saved),
+      setting(Icons.library_music_outlined, 'Pengaturan Soundpack', openSoundpackSettings),
       setting(Icons.layers_outlined, 'Perizinan Overlay & Layar', permissions),
       setting(Icons.logout, 'Keluar', logout),
       const SizedBox(height: 16),
@@ -1006,9 +1022,17 @@ class _AudiCoShellState extends State<AudiCoShell> {
         ),
         const SizedBox(height: 18),
         OutlinedButton.icon(
+          onPressed: openSoundpackSettings,
+          icon: const Icon(Icons.library_music_outlined),
+          label: Text(
+            'Pengaturan Soundpack (${activePackIds.length} aktif)',
+          ),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
           onPressed: () => setState(() => tab = 1),
           icon: const Icon(Icons.headphones),
-          label: const Text('Jelajahi sound pack'),
+          label: const Text('Jelajahi Marketplace'),
         ),
       ],
     );

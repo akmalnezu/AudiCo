@@ -84,14 +84,21 @@ class AudioService {
 
   /// Perpindahan mulus tanpa menimpa suara:
   /// fade-out track lama -> stop -> fade-in track baru.
+  /// Mendukung path penuh dari manifest (Origin maupun Premium) dengan fallback
+  /// aman ke `Chill_Standby_Neutral` jika file audio premium belum tersedia.
   Future<void> crossfadeToTrack(
     String trackName, {
+    String? assetPath,
     int fadeDurationMs = 700,
     bool force = false,
   }) async {
     if (!force && _currentTrack == trackName && _playing) return;
 
-    final source = AssetSource(assetForScene(trackName));
+    final primarySource = AssetSource(
+      assetPath != null && assetPath.isNotEmpty
+          ? assetForOriginalTrack(assetPath)
+          : assetForScene(trackName),
+    );
     final outgoing = _activePlayer;
     final incoming = _standbyPlayer;
     final halfMs = (fadeDurationMs / 2).round().clamp(150, 600);
@@ -111,7 +118,12 @@ class AudioService {
       // 2. Mulai track baru dari volume 0 lalu fade-in halus ke target volume
       await incoming.stop();
       await incoming.setVolume(0.0);
-      await incoming.play(source);
+      try {
+        await incoming.play(primarySource);
+      } catch (e) {
+        debugPrint('AudiCo asset missing ($trackName), fallback to Chill_Standby_Neutral: $e');
+        await incoming.play(AssetSource('audio/Original/Chill_Standby_Neutral.mp3'));
+      }
 
       for (var i = 1; i <= steps; i++) {
         await incoming.setVolume(_ambientVolume * (i / steps));
@@ -127,19 +139,25 @@ class AudioService {
   }
 
   /// Putar one-shot SFX singkat dengan menurunkan volume ambient sementara agar tidak bertabrakan.
-  Future<void> playSfxTracks(List<String> sfxTracks) async {
+  Future<void> playSfxTracks(
+    List<String> sfxTracks, {
+    List<String>? assetPaths,
+  }) async {
     if (sfxTracks.isEmpty) return;
     if (_playing) {
       await _activePlayer.setVolume(_ambientVolume * 0.3);
     }
-    for (final sfx in sfxTracks) {
+    for (var i = 0; i < sfxTracks.length; i++) {
+      final path = (assetPaths != null && i < assetPaths.length)
+          ? assetPaths[i]
+          : sfxTracks[i];
       try {
         await _sfxPlayer.stop();
         await _sfxPlayer.setVolume(_sfxVolume);
-        await _sfxPlayer.play(AssetSource(assetForOriginalTrack(sfx)));
+        await _sfxPlayer.play(AssetSource(assetForOriginalTrack(path)));
         await Future<void>.delayed(const Duration(milliseconds: 650));
       } catch (e) {
-        debugPrint('AudiCo SFX error ($sfx): $e');
+        debugPrint('AudiCo SFX error ($path): $e');
       }
     }
     if (_playing) {

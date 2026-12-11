@@ -249,6 +249,8 @@ class ApiScene {
 class ApiPanelScanResult {
   const ApiPanelScanResult({
     required this.soundpack,
+    required this.resolvedPackId,
+    required this.activePackIds,
     required this.weatherOrSetting,
     required this.mood,
     required this.sfxTriggers,
@@ -266,6 +268,8 @@ class ApiPanelScanResult {
   });
 
   final String soundpack;
+  final String resolvedPackId;
+  final List<String> activePackIds;
   final String weatherOrSetting;
   final String mood;
   final List<String> sfxTriggers;
@@ -287,7 +291,12 @@ class ApiPanelScanResult {
   }) {
     final analysis = (json['analysis'] as Map<String, dynamic>?) ?? const {};
     return ApiPanelScanResult(
-      soundpack: json['soundpack'] as String? ?? 'Original',
+      soundpack: json['soundpack'] as String? ?? 'Origin',
+      resolvedPackId: json['resolved_pack_id'] as String? ?? 'origin',
+      activePackIds: (json['active_pack_ids'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const ['origin'],
       weatherOrSetting: analysis['weather_or_setting'] as String? ?? 'none',
       mood: analysis['mood'] as String? ?? 'neutral',
       sfxTriggers: (analysis['sfx_triggers'] as List<dynamic>?)
@@ -295,9 +304,9 @@ class ApiPanelScanResult {
               .toList() ??
           const [],
       confidence: (analysis['confidence'] as num?)?.toDouble() ?? 0.0,
-      ambientTrack: json['ambient_track'] as String? ?? 'WarmPad_Standby',
+      ambientTrack: json['ambient_track'] as String? ?? 'Chill_Standby_Neutral',
       ambientAssetPath: json['ambient_asset_path'] as String? ??
-          'assets/audio/Original/WarmPad_Standby.mp3',
+          'assets/audio/Original/Chill_Standby_Neutral.mp3',
       sfxTracks: (json['sfx_tracks'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
@@ -562,11 +571,12 @@ class ApiService {
     }
   }
 
-  /// Kirim gambar panel komik nyata ke `POST /api/scanner/analyze-panel` (Gemini 2.5 Flash).
+  /// Kirim gambar panel komik nyata ke `POST /api/scanner/analyze-panel`.
   Future<ApiPanelScanResult> analyzePanel({
     required Uint8List imageBytes,
     required String filename,
     String? currentTrack,
+    List<String>? activePackIds,
   }) async {
     final sw = Stopwatch()..start();
     final uri = Uri.parse('$baseUrl/api/scanner/analyze-panel');
@@ -576,6 +586,9 @@ class ApiService {
     }
     if (currentTrack != null && currentTrack.isNotEmpty) {
       req.fields['current_track'] = currentTrack;
+    }
+    if (activePackIds != null && activePackIds.isNotEmpty) {
+      req.fields['active_pack_ids'] = activePackIds.join(',');
     }
     req.files.add(
       http.MultipartFile.fromBytes(

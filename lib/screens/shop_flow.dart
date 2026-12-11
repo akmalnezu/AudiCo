@@ -10,47 +10,110 @@ import '../theme/app_theme.dart';
 import '../widgets/design.dart';
 
 class PackArt extends StatelessWidget {
-  const PackArt(this.pack, {super.key, this.height = 180});
+  const PackArt(this.pack, {super.key, this.height = 152});
   final SoundPack pack;
   final double height;
+
   @override
-  Widget build(BuildContext context) => Container(
-    height: height,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [pack.color, pack.color.withValues(alpha: .7)],
+  Widget build(BuildContext context) {
+    final totalTracks =
+        pack.ambientSettings.length + pack.ambientMoods.length + pack.sfxSlots.length;
+    return Container(
+      width: double.infinity,
+      height: height,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [pack.color, pack.color.withValues(alpha: .74)],
+        ),
       ),
-    ),
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        Positioned(
-          right: -20,
-          top: -40,
-          child: Container(
-            width: 180,
-            height: 180,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white12, width: 24),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+            right: -34,
+            top: -46,
+            child: Container(
+              width: 170,
+              height: 170,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white12, width: 22),
+              ),
             ),
           ),
-        ),
-        Icon(pack.icon, size: height * .4, color: Colors.white70),
-        const Positioned(
-          bottom: 15,
-          left: 18,
-          child: Text(
-            'A U D I C O   /   S O U N D S',
-            style: TextStyle(color: Colors.white60, fontSize: 9),
+          Positioned(
+            left: -28,
+            bottom: -52,
+            child: Container(
+              width: 120,
+              height: 120,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: .06),
+              ),
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+          Icon(pack.icon, size: height * .38, color: Colors.white.withValues(alpha: .85)),
+          Positioned(
+            top: 12,
+            left: 14,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: .22),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                pack.category.toUpperCase(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 12,
+            right: 14,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: .18),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '$totalTracks audio',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          const Positioned(
+            bottom: 12,
+            left: 14,
+            child: Text(
+              'A U D I C O   S O U N D S',
+              style: TextStyle(
+                color: Colors.white60,
+                fontSize: 9,
+                letterSpacing: 1.2,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class ShopScreen extends StatefulWidget {
@@ -75,9 +138,9 @@ class _ShopScreenState extends State<ShopScreen> {
       children: [
         const Heading(
           'Marketplace',
-          subtitle: 'Suasana baru untuk setiap cerita.',
+          subtitle: 'Tambahkan atmosfer tema baru untuk komik favoritmu.',
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         TextField(
           decoration: const InputDecoration(
             hintText: 'Cari sound pack...',
@@ -85,12 +148,12 @@ class _ShopScreenState extends State<ShopScreen> {
           ),
           onChanged: (v) => setState(() => query = v),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         Wrap(
           spacing: 8,
           runSpacing: 6,
           children: [
-            for (final c in ['Semua', 'Alam', 'Horror', 'Sci-fi'])
+            for (final c in ['Semua', 'Fantasy', 'Romance'])
               ChoiceChip(
                 label: Text(c),
                 selected: c == category,
@@ -98,10 +161,19 @@ class _ShopScreenState extends State<ShopScreen> {
               ),
           ],
         ),
-        const SizedBox(height: 24),
-        const Text(
-          'Sound pack pilihan',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        const SizedBox(height: 22),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Sound pack pilihan',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+            ),
+            Text(
+              '${packs.length} paket',
+              style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+            ),
+          ],
         ),
         const SizedBox(height: 14),
         if (packs.isEmpty) const Notice('Tidak ada sound pack yang cocok.'),
@@ -113,22 +185,38 @@ class _ShopScreenState extends State<ShopScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  PackArt(p, height: p == SoundPack.catalog.first ? 180 : 120),
-                  const SizedBox(height: 16),
+                  PackArt(p, height: 148),
+                  const SizedBox(height: 14),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Expanded(
                         child: Text(
                           p.title,
                           style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
-                      Text(
-                        p.price,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEAF3E4),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          p.price,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: AppTheme.green,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -137,10 +225,64 @@ class _ShopScreenState extends State<ShopScreen> {
                     p.description,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    style: const TextStyle(
+                      color: AppTheme.muted,
+                      fontSize: 12,
+                      height: 1.45,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Tag(p.category),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final g in p.genres.take(3))
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.color.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  g,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.color,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Preview',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.green,
+                            ),
+                          ),
+                          SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 18,
+                            color: AppTheme.green,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -152,7 +294,7 @@ class _ShopScreenState extends State<ShopScreen> {
   }
 }
 
-class DetailScreen extends StatelessWidget {
+class DetailScreen extends StatefulWidget {
   const DetailScreen({
     super.key,
     required this.pack,
@@ -162,39 +304,393 @@ class DetailScreen extends StatelessWidget {
   final SoundPack pack;
   final VoidCallback onBuy;
   final bool owned;
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Detail Sound Pack')),
-    body: PageBody(
-      children: [
-        PackArt(pack, height: 240),
-        const SizedBox(height: 24),
-        Heading(pack.title, subtitle: pack.category),
-        const SizedBox(height: 16),
-        Text(pack.description),
-        const SizedBox(height: 24),
-        PreviewPlayer(scene: pack.scene),
-        const SizedBox(height: 24),
-        const Text(
-          'Isi sound pack',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 12),
-        Notice(
-          pack.scene == null
-              ? 'Koleksi tema ${pack.title} — paket suara tambahan untuk pengalaman membaca komik.'
-              : 'Termasuk audio suasana ${pack.title} dengan dukungan ambient loop & transisi crossfade.',
-        ),
-        const SizedBox(height: 24),
-        FilledButton(
-          onPressed: owned ? null : onBuy,
-          child: Text(
-            owned ? 'Sudah dimiliki' : 'Beli • ${pack.price}',
+  State<DetailScreen> createState() => _DetailScreenState();
+}
+
+class _DetailScreenState extends State<DetailScreen> {
+  AudioService? _audio;
+  SoundSlot? _selectedSlot;
+  bool _playing = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final all = _allSlots;
+    if (all.isNotEmpty) {
+      _selectedSlot = all.first;
+    }
+  }
+
+  List<SoundSlot> get _allSlots => [
+    ...widget.pack.ambientSettings,
+    ...widget.pack.ambientMoods,
+    ...widget.pack.sfxSlots,
+  ];
+
+  @override
+  void dispose() {
+    _audio?.dispose();
+    super.dispose();
+  }
+
+  String _kindLabel(SoundSlotKind kind) => switch (kind) {
+    SoundSlotKind.ambientSetting => 'Ambient Latar (Loop)',
+    SoundSlotKind.ambientMood => 'Ambient Mood (Loop)',
+    SoundSlotKind.sfx => 'One-Shot SFX',
+  };
+
+  Future<void> _playOrToggleSlot(SoundSlot slot) async {
+    if (_busy) return;
+    final isSameAndPlaying = _playing && _selectedSlot?.trackName == slot.trackName;
+
+    setState(() {
+      _busy = true;
+      _selectedSlot = slot;
+    });
+
+    try {
+      _audio ??= AudioService();
+      if (isSameAndPlaying) {
+        await _audio!.stop();
+        if (mounted) setState(() => _playing = false);
+      } else if (slot.kind == SoundSlotKind.sfx) {
+        await _audio!.stop();
+        if (mounted) setState(() => _playing = true);
+        await _audio!.playSfxTracks(
+          [slot.trackName],
+          assetPaths: [slot.assetPath],
+        );
+        if (mounted) setState(() => _playing = false);
+      } else {
+        await _audio!.crossfadeToTrack(
+          slot.trackName,
+          assetPath: slot.assetPath,
+          fadeDurationMs: 250,
+          force: true,
+        );
+        if (mounted) setState(() => _playing = true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _playing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Audio "${slot.label}" belum tersedia atau gagal diputar.'),
+            behavior: SnackBarBehavior.floating,
           ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _sectionTrackList({
+    required String title,
+    required IconData icon,
+    required List<SoundSlot> slots,
+  }) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 18, color: AppTheme.green),
+            const SizedBox(width: 8),
+            Text(
+              title,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            const Spacer(),
+            Text(
+              '${slots.length} track',
+              style: const TextStyle(fontSize: 11, color: AppTheme.muted),
+            ),
+          ],
         ),
+        const SizedBox(height: 10),
+        for (var i = 0; i < slots.length; i++) ...[
+          Builder(
+            builder: (context) {
+              final slot = slots[i];
+              final isSelected = _selectedSlot?.trackName == slot.trackName;
+              final isPlayingThis = isSelected && _playing;
+              return InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _playOrToggleSlot(slot),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? const Color(0xFFEAF3E4)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isPlayingThis
+                            ? Icons.pause_circle_filled
+                            : Icons.play_circle_outline,
+                        color: isSelected ? AppTheme.green : AppTheme.muted,
+                        size: 26,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              slot.label,
+                              style: TextStyle(
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                fontSize: 14,
+                                color: isSelected ? AppTheme.green : null,
+                              ),
+                            ),
+                            Text(
+                              slot.trackName,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (isPlayingThis)
+                        const Tag('DIPUTAR')
+                      else
+                        Text(
+                          slot.kind == SoundSlotKind.sfx ? 'SFX' : 'Loop',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.muted,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          if (i < slots.length - 1) const Divider(height: 6),
+        ],
       ],
     ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final pack = widget.pack;
+    final totalAmbient = pack.ambientSettings.length + pack.ambientMoods.length;
+    final totalSfx = pack.sfxSlots.length;
+    final activeSlot = _selectedSlot;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Detail Sound Pack')),
+      body: PageBody(
+        children: [
+          PackArt(pack, height: 200),
+          const SizedBox(height: 20),
+
+          // Judul, harga & status kepemilikan
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      pack.title,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${totalAmbient + totalSfx} audio • $totalAmbient Ambient Loop · $totalSfx One-Shot SFX',
+                      style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    pack.price,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.green,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Tag(widget.owned ? 'DIMILIKI' : pack.category.toUpperCase()),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+
+          // Deskripsi & Genre yang cocok
+          Panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Tentang Sound Pack',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  pack.description,
+                  style: const TextStyle(height: 1.5, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Genre komik yang cocok',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.muted,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final g in pack.genres)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pack.color.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          g,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: pack.color,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Panel Pemutar Preview Interaktif
+          Panel(
+            dark: true,
+            child: Column(
+              children: [
+                const WaveBars(color: AppTheme.lime),
+                const SizedBox(height: 12),
+                Text(
+                  activeSlot != null ? activeSlot.label : 'Pilih track di bawah',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  activeSlot != null
+                      ? _kindLabel(activeSlot.kind)
+                      : 'Ketuk salah satu audio untuk mendengarkan preview',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.lime,
+                    foregroundColor: AppTheme.green,
+                  ),
+                  onPressed: activeSlot == null || _busy
+                      ? null
+                      : () => _playOrToggleSlot(activeSlot),
+                  icon: Icon(_playing ? Icons.stop : Icons.play_arrow),
+                  label: Text(
+                    _playing ? 'Hentikan preview' : 'Putar preview terpilih',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // Daftar Track yang Bisa Dipilih untuk Preview
+          const Text(
+            'Pilih audio untuk preview',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Ketuk track mana saja di bawah untuk langsung mendengarkannya.',
+            style: TextStyle(color: AppTheme.muted, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+
+          if (pack.ambientSettings.isNotEmpty) ...[
+            _sectionTrackList(
+              title: 'Ambient Latar / Tempat',
+              icon: Icons.landscape_outlined,
+              slots: pack.ambientSettings,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (pack.ambientMoods.isNotEmpty) ...[
+            _sectionTrackList(
+              title: 'Ambient Mood',
+              icon: Icons.mood_outlined,
+              slots: pack.ambientMoods,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (pack.sfxSlots.isNotEmpty) ...[
+            _sectionTrackList(
+              title: 'One-Shot SFX',
+              icon: Icons.bolt_outlined,
+              slots: pack.sfxSlots,
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: widget.owned ? null : widget.onBuy,
+              icon: Icon(
+                widget.owned ? Icons.check_circle_outline : Icons.shopping_bag_outlined,
+              ),
+              label: Text(
+                widget.owned ? 'Sudah dimiliki' : 'Beli Sound Pack • ${pack.price}',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class PreviewPlayer extends StatefulWidget {

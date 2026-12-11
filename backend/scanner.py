@@ -1,8 +1,8 @@
 """
 AI Comic Panel Scanner — AudiCo Backend Module
 Menganalisis gambar panel komik secara real-time menggunakan Google Gen AI SDK
-(`google-genai`) dengan model `gemini-2.5-flash` (Structured Output JSON),
-lalu memetakan hasil klasifikasi ke soundpack bawaan aplikasi (Original).
+(`google-genai`) dengan Structured Output JSON, lalu memetakan hasil klasifikasi
+ke **Merged Pool Soundpack** (Origin + soundpack premium yang sedang diaktifkan user).
 
 Catatan Privasi (sesuai SDD AudiCo):
 - Gambar panel hanya diproses sementara di memori (RAM) dan TIDAK pernah
@@ -12,6 +12,7 @@ Catatan Privasi (sesuai SDD AudiCo):
 import asyncio
 import logging
 import os
+from pathlib import Path
 import time
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -19,67 +20,58 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
+from soundpack_manifest import (
+    MOOD_FALLBACK_CHAIN,
+    ORIGIN_MANIFEST,
+    ORIGIN_PACK_ID,
+    SETTING_FALLBACK_CHAIN,
+    SFX_FALLBACK_CHAIN,
+    SOUNDPACK_REGISTRY,
+    STANDBY_TRACK,
+    SoundPackManifest,
+    SoundSlotSpec,
+    normalize_active_pack_ids,
+)
+
 load_dotenv()
 
 logger = logging.getLogger("audico.scanner")
 
 # ---------------------------------------------------------------------------
-# Konfigurasi & Konstanta Soundpack Original (di luar Marketplace)
+# Konfigurasi Model & Scanner
 # ---------------------------------------------------------------------------
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 _working_model: Optional[str] = None
 _discovered_models: Optional[List[str]] = None
+
 MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB
 DEFAULT_FADE_DURATION_MS = 700
-STANDBY_TRACK = "WarmPad_Standby"
-
-# Catatan mapping file aset audio:
-# Soundpack bawaan berada di folder `assets/audio/Original/` dengan ekstensi `.mp3`.
-# Jika di masa depan ekstensi diseragamkan (mis. `.ogg`) atau struktur folder
-# soundpack diperluas (mis. per-theme / downloaded pack), cukup ubah konstanta
-# `ORIGINAL_SOUNDPACK_DIR` dan `AUDIO_FILE_EXT` atau fungsi `build_asset_path()`.
-ORIGINAL_SOUNDPACK_DIR = "assets/audio/Original"
-AUDIO_FILE_EXT = ".mp3"
-
-AMBIENT_TRACK_MAP: Dict[str, str] = {
-    "rain": "Rain",
-    "snow": "Snow_Wind",
-    "night": "Night_Ambience",
-    "city": "City_Ambience",
-    "forest": "Forest_Sound",
-    "nature_general": "Nature Ambience",
-    "calm": "Deep_Calm",
-    "melancholic": "Melancholic_Sad",
-    "tense": "Heartbeat",
-    "neutral": STANDBY_TRACK,
-}
-
-SFX_TRACK_MAP: Dict[str, str] = {
-    "sword_fight": "Sword_Fight",
-    "fist_fight": "Fist_Fight",
-    "swosh_fight": "Swosh_Fight",
-    "fall_fight": "Fall_Fight",
-}
+STANDBY_ASSET_PATH = ORIGIN_MANIFEST.ambient_mood_slots["neutral"].asset_path
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_ASSETS_AUDIO_ROOT = PROJECT_ROOT / "assets" / "audio"
 
 SYSTEM_INSTRUCTION = (
     "You are an AI comic panel scene & atmosphere analyzer for AudiCo, an immersive "
     "real-time audio companion for digital comics (manga/webtoon). "
-    "Analyze the provided comic panel image carefully and return ONLY valid JSON matching the schema.\n"
+    "Analyze the comic panel image carefully and return ONLY valid JSON matching the schema.\n"
     "Rules:\n"
-    "1. weather_or_setting: Choose the most prominent environmental setting or weather visible "
-    "in the panel from ['rain', 'snow', 'night', 'city', 'forest', 'nature_general', 'none']. "
-    "Use 'none' if there is no clear weather or outdoor/specific setting (e.g., ordinary indoor "
-    "scenes, close-up character faces, or plain dialogue panels).\n"
-    "2. mood: Choose the dominant emotional atmosphere from ['calm', 'melancholic', 'tense', 'neutral']. "
-    "Use 'neutral' if the panel has no strong emotional mood.\n"
-    "3. sfx_triggers: Return a list containing zero or more of "
-    "['sword_fight', 'fist_fight', 'swosh_fight', 'fall_fight']. "
-    "ONLY include triggers when that specific combat/action event is clearly depicted in the panel "
-    "(e.g., clashing blades, punching impact, fast weapon/motion slash, or falling/crashing impact). "
-    "Return an empty list [] if no combat action is clearly visible.\n"
-    "4. confidence: A float between 0.0 and 1.0 reflecting your overall certainty about the "
-    "detected scene/mood from the visual cues."
+    "1. weather_or_setting: Pick the most prominent setting or weather visible from:\n"
+    "   - General/Origin: 'rain', 'snow', 'night', 'city', 'forest', 'nature_general'\n"
+    "   - Fantasy/Medieval: 'castle', 'dungeon_cave', 'magic_forest', 'tavern', "
+    "'royal_market_port', 'ancient_temple_tower', 'swamp_mire_ambient'\n"
+    "   - Romance/Slice of Life: 'cafe', 'evening_breeze', 'classroom_hallway'\n"
+    "   - Use 'none' if there is no clear weather or specific setting (ordinary indoor/dialogue).\n"
+    "2. mood: Pick dominant emotional atmosphere from:\n"
+    "   ['calm', 'melancholic', 'tense', 'heroic', 'magic_mystery', 'mood_royal_grandeur', "
+    "'mood_dark_intrigue', 'warm_romantic', 'soft_melancholic', 'neutral'].\n"
+    "   Use 'neutral' if the panel has no strong emotional mood.\n"
+    "3. sfx_triggers: Return zero or more triggers ONLY when clearly depicted in the panel:\n"
+    "   ['sword_fight', 'fist_fight', 'swosh_fight', 'fall_fight', "
+    "'magic_cast', 'heavy_sword_slash', 'parry_clang', 'sfx_arcane_blast', "
+    "'sfx_heavy_chain_clank', 'sfx_lightning_crack', 'door_bell', 'soft_heartbeat_flutter'].\n"
+    "   Return [] if no clear action/event SFX is visible.\n"
+    "4. confidence: Float between 0.0 and 1.0 reflecting overall certainty."
 )
 
 # ---------------------------------------------------------------------------
@@ -87,15 +79,55 @@ SYSTEM_INSTRUCTION = (
 # ---------------------------------------------------------------------------
 
 WeatherOrSetting = Literal[
-    "rain", "snow", "night", "city", "forest", "nature_general", "none"
+    "rain",
+    "snow",
+    "night",
+    "city",
+    "forest",
+    "nature_general",
+    "castle",
+    "dungeon_cave",
+    "magic_forest",
+    "tavern",
+    "royal_market_port",
+    "ancient_temple_tower",
+    "swamp_mire_ambient",
+    "cafe",
+    "evening_breeze",
+    "classroom_hallway",
+    "none",
 ]
-MoodType = Literal["calm", "melancholic", "tense", "neutral"]
-SfxTrigger = Literal["sword_fight", "fist_fight", "swosh_fight", "fall_fight"]
+MoodType = Literal[
+    "calm",
+    "melancholic",
+    "tense",
+    "heroic",
+    "magic_mystery",
+    "mood_royal_grandeur",
+    "mood_dark_intrigue",
+    "warm_romantic",
+    "soft_melancholic",
+    "neutral",
+]
+SfxTrigger = Literal[
+    "sword_fight",
+    "fist_fight",
+    "swosh_fight",
+    "fall_fight",
+    "magic_cast",
+    "heavy_sword_slash",
+    "parry_clang",
+    "sfx_arcane_blast",
+    "sfx_heavy_chain_clank",
+    "sfx_lightning_crack",
+    "door_bell",
+    "soft_heartbeat_flutter",
+]
 TransitionType = Literal["none", "crossfade", "overlay_sfx"]
 
 
 class PanelAnalysisResult(BaseModel):
-    """Structured Output JSON Schema untuk respons Gemini 2.5 Flash."""
+    """Structured Output JSON Schema untuk respons Gemini Flash."""
 
     weather_or_setting: WeatherOrSetting = Field(
         description="Cuaca atau latar tempat utama pada panel komik, atau 'none' jika tidak spesifik."
@@ -105,7 +137,7 @@ class PanelAnalysisResult(BaseModel):
     )
     sfx_triggers: List[SfxTrigger] = Field(
         default_factory=list,
-        description="Daftar efek suara aksi/pertarungan yang jelas terlihat di panel.",
+        description="Daftar efek suara aksi/kejadian yang jelas terlihat di panel.",
     )
     confidence: float = Field(
         description="Tingkat keyakinan analisis antara 0.0 hingga 1.0.",
@@ -115,7 +147,9 @@ class PanelAnalysisResult(BaseModel):
 class PanelAnalyzeResponse(BaseModel):
     """Respons akhir endpoint POST /api/scanner/analyze-panel."""
 
-    soundpack: str = "Original"
+    soundpack: str = "Origin"
+    active_pack_ids: List[str] = Field(default_factory=lambda: [ORIGIN_PACK_ID])
+    resolved_pack_id: str = ORIGIN_PACK_ID
     analysis: PanelAnalysisResult
     ambient_track: str
     ambient_asset_path: str
@@ -129,68 +163,128 @@ class PanelAnalyzeResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Audio Resolver & Transition Logic
+# Merged Pool Resolver & Anti-Flicker Transition Logic
 # ---------------------------------------------------------------------------
 
-def build_asset_path(track_name: str) -> str:
-    """Bangun path aset lokal Flutter untuk track soundpack Original."""
-    return f"{ORIGINAL_SOUNDPACK_DIR}/{track_name}{AUDIO_FILE_EXT}"
+def _asset_available(asset_path: str) -> bool:
+    """
+    Pastikan file audio fisik benar-benar ada di folder assets/audio lokal jika folder
+    aset tersedia di workspace. Jika file belum ada, resolver akan jatuh ke fallback aman.
+    """
+    if not _ASSETS_AUDIO_ROOT.is_dir():
+        return True
+    return (PROJECT_ROOT / asset_path).is_file()
+
+
+def _lookup_slot(
+    slot_key: str,
+    pack_ids: List[str],
+    slot_kind: Literal["setting", "mood", "sfx"],
+    fallback_chain: Dict[str, List[str]],
+) -> Optional[Tuple[str, SoundSlotSpec]]:
+    """
+    Cari slot audio di dalam merged pool `pack_ids` (pack premium aktif lebih dulu,
+    lalu Origin bila aktif). Jika slot spesifik tidak ditemukan di pack aktif atau
+    file fisiknya belum ada, coba fallback lintas-slot (`fallback_chain`) di pack aktif
+    + Origin sebagai jaring pengaman.
+    """
+    keys_to_try = [slot_key] + fallback_chain.get(slot_key, [])
+    # Pastikan Origin selalu dicek sebagai jaring pengaman terakhir jika belum masuk
+    search_packs = list(pack_ids)
+    if ORIGIN_PACK_ID not in search_packs:
+        search_packs.append(ORIGIN_PACK_ID)
+
+    for candidate_key in keys_to_try:
+        for pid in search_packs:
+            manifest = SOUNDPACK_REGISTRY.get(pid)
+            if not manifest:
+                continue
+            table = (
+                manifest.ambient_setting_slots
+                if slot_kind == "setting"
+                else (manifest.ambient_mood_slots if slot_kind == "mood" else manifest.sfx_slots)
+            )
+            slot = table.get(candidate_key)
+            if slot is not None and _asset_available(slot.asset_path):
+                return (pid, slot)
+    return None
 
 
 def resolve_audio_track(
     analysis: PanelAnalysisResult,
     current_track: Optional[str] = None,
-) -> Tuple[str, List[str], bool, TransitionType, int]:
+    active_pack_ids: Optional[List[str]] = None,
+) -> Tuple[str, str, str, List[str], List[str], bool, TransitionType, int]:
     """
-    Memetakan hasil analisis AI menjadi track ambient (loop), daftar one-shot SFX,
-    dan metadata transisi anti-flicker.
+    Memetakan hasil analisis AI ke track ambient + one-shot SFX dari **Merged Pool**
+    (`active_pack_ids`: Origin + pack premium yang sedang diaktifkan user).
 
     Aturan prioritas:
-    1) Jika confidence < 0.55 -> ambient "WarmPad_Standby" dan sfx_tracks kosong.
-    2) Jika mood in ("tense", "melancholic") dan confidence >= 0.7 -> prioritaskan ambient dari mood.
-    3) Jika weather_or_setting != "none" -> ambient dari weather_or_setting.
-    4) Selain itu -> ambient dari mood (default "WarmPad_Standby").
+    1) Jika confidence < 0.55 -> ambient "Chill_Standby_Neutral" (Origin) dan sfx_tracks kosong.
+    2) Jika mood intens/tematik (tense, melancholic, heroic, magic_mystery, warm_romantic,
+       soft_melancholic) dengan confidence >= 0.7 -> prioritaskan ambient dari mood di pack aktif.
+    3) Jika weather_or_setting != "none" -> cari ambient setting di pack aktif (fallback ke Origin).
+    4) Selain itu -> cari ambient dari mood di pack aktif (default "Chill_Standby_Neutral").
 
-    Catatan Implementasi Klien Android/Flutter (Dual-Player Crossfade + Debounce):
-    - Terapkan scroll-idle debounce (mis. 500 ms setelah pengguna berhenti menggulir)
-      sebelum mengirim frame ke endpoint ini agar tidak memicu swap beruntun saat scroll cepat.
-    - Gunakan dua instance AudioPlayer (Player A & Player B) untuk ambient loop:
-      saat `should_switch == True` dan `transition_type == "crossfade"`, mulai track baru
-      di player cadangan dari volume 0.0 -> 1.0 sambil menurunkan player aktif 1.0 -> 0.0
-      selama `fade_duration_ms` (700 ms), lalu hentikan player lama.
-    - Gunakan player terpisah (SFX pool / low-latency mode) untuk memutar setiap item pada
-      `sfx_tracks` secara one-shot menumpuk di atas ambient (terutama saat `transition_type == "overlay_sfx"`
-      maupun bersamaan dengan `crossfade`) tanpa memutus loop ambient utama.
+    Catatan Implementasi Klien Android/Flutter (Dual-Player Smooth Transition + Debounce):
+    - Terapkan scroll-idle debounce (~550 ms) sebelum mengirim frame ke endpoint ini
+      agar perpindahan sound tetap stabil saat pengguna scroll cepat.
+    - Gunakan dual-player untuk perpindahan halus (fade-out -> swap -> fade-in selama
+      `fade_duration_ms`) saat `should_switch == True`, dan jangan me-restart track jika
+      `current_track == ambient_track`.
+    - Gunakan player SFX terpisah untuk memutar `sfx_tracks` singkat tanpa memutus ambient utama.
     """
+    packs = normalize_active_pack_ids(active_pack_ids)
     conf = max(0.0, min(1.0, float(analysis.confidence)))
 
-    # Prioritas 1: confidence terlalu rendah -> fallback standby & tanpa SFX
-    if conf < 0.55:
-        ambient_track = STANDBY_TRACK
-        sfx_tracks: List[str] = []
-    else:
-        # Pemetaan one-shot SFX (deduplikasi sambil mempertahankan urutan)
-        seen = set()
-        sfx_tracks = []
+    resolved_pack_id = ORIGIN_PACK_ID
+    ambient_track = STANDBY_TRACK
+    ambient_asset_path = STANDBY_ASSET_PATH
+    sfx_tracks: List[str] = []
+    sfx_asset_paths: List[str] = []
+
+    if conf >= 0.55:
+        # 1. Resolve one-shot SFX dari merged pool
+        seen_sfx = set()
         for trigger in analysis.sfx_triggers:
-            mapped_sfx = SFX_TRACK_MAP.get(trigger)
-            if mapped_sfx and mapped_sfx not in seen:
-                seen.add(mapped_sfx)
-                sfx_tracks.append(mapped_sfx)
+            matched_sfx = _lookup_slot(trigger, packs, "sfx", SFX_FALLBACK_CHAIN)
+            if matched_sfx is not None:
+                _, sfx_slot = matched_sfx
+                if sfx_slot.track_name not in seen_sfx:
+                    seen_sfx.add(sfx_slot.track_name)
+                    sfx_tracks.append(sfx_slot.track_name)
+                    sfx_asset_paths.append(sfx_slot.asset_path)
 
-        # Prioritas 2: mood intens (tense / melancholic) dengan confidence >= 0.7
-        if analysis.mood in ("tense", "melancholic") and conf >= 0.7:
-            ambient_track = AMBIENT_TRACK_MAP[analysis.mood]
-        # Prioritas 3: cuaca atau latar tempat spesifik
-        elif analysis.weather_or_setting != "none":
-            ambient_track = AMBIENT_TRACK_MAP.get(
-                analysis.weather_or_setting, STANDBY_TRACK
+        # 2. Resolve ambient loop berdasarkan prioritas
+        intense_moods = {
+            "tense",
+            "melancholic",
+            "heroic",
+            "magic_mystery",
+            "mood_royal_grandeur",
+            "mood_dark_intrigue",
+            "warm_romantic",
+            "soft_melancholic",
+        }
+        matched_ambient: Optional[Tuple[str, SoundSlotSpec]] = None
+
+        if analysis.mood in intense_moods and conf >= 0.7:
+            matched_ambient = _lookup_slot(analysis.mood, packs, "mood", MOOD_FALLBACK_CHAIN)
+
+        if matched_ambient is None and analysis.weather_or_setting != "none":
+            matched_ambient = _lookup_slot(
+                analysis.weather_or_setting, packs, "setting", SETTING_FALLBACK_CHAIN
             )
-        # Prioritas 4: ambient dari mood (default WarmPad_Standby)
-        else:
-            ambient_track = AMBIENT_TRACK_MAP.get(analysis.mood, STANDBY_TRACK)
 
-    # Logika anti-flicker untuk transisi swap sound
+        if matched_ambient is None:
+            matched_ambient = _lookup_slot(analysis.mood, packs, "mood", MOOD_FALLBACK_CHAIN)
+
+        if matched_ambient is not None:
+            resolved_pack_id, amb_slot = matched_ambient
+            ambient_track = amb_slot.track_name
+            ambient_asset_path = amb_slot.asset_path
+
+    # Logika anti-flicker & cegah restart track yang sama
     normalized_current = current_track.strip() if current_track else None
     if normalized_current == ambient_track:
         should_switch = False
@@ -199,12 +293,10 @@ def resolve_audio_track(
         and normalized_current
         and normalized_current != STANDBY_TRACK
     ):
-        # Zona ragu-ragu (0.55 - 0.65): pertahankan ambient yang sudah aktif agar tidak berkedip/flicker
         should_switch = False
     else:
         should_switch = True
 
-    # Tentukan tipe transisi
     if should_switch:
         transition_type: TransitionType = "crossfade"
     elif sfx_tracks:
@@ -214,7 +306,10 @@ def resolve_audio_track(
 
     return (
         ambient_track,
+        ambient_asset_path,
+        resolved_pack_id,
         sfx_tracks,
+        sfx_asset_paths,
         should_switch,
         transition_type,
         DEFAULT_FADE_DURATION_MS,
@@ -222,7 +317,7 @@ def resolve_audio_track(
 
 
 # ---------------------------------------------------------------------------
-# Gemini Service (Google Gen AI SDK — gemini-2.5-flash)
+# Gemini Service (Google Gen AI SDK + Auto-Discovery)
 # ---------------------------------------------------------------------------
 
 _gemini_client = None
@@ -321,7 +416,6 @@ def _call_single_model(
 
 
 def _discover_available_models(client) -> List[str]:
-    """Ambil daftar model Gemini nyata yang mendukung generateContent dari API key aktif."""
     global _discovered_models
     if _discovered_models is not None:
         return _discovered_models
@@ -333,7 +427,6 @@ def _discover_available_models(client) -> List[str]:
             low = name.lower()
             if "gemini" not in low:
                 continue
-            # Lewati model non-vision/non-text (embedding, imagen, audio, tts, robotics, dll)
             if any(
                 skip in low
                 for skip in ("embedding", "imagen", "veo", "tts", "audio", "live", "aqa", "bison", "gecko")
@@ -346,7 +439,6 @@ def _discover_available_models(client) -> List[str]:
     except Exception as exc:
         print(f"[AudiCo Scanner] Gagal list models: {exc}", flush=True)
 
-    # Urutkan dari yang tercepat untuk real-time: flash-lite -> flash -> pro (versi terbaru dulu)
     def _rank(model_name: str):
         low = model_name.lower()
         tier = 0 if "flash-lite" in low else (1 if "flash" in low else (2 if "pro" in low else 3))
@@ -370,7 +462,6 @@ def analyze_panel_with_gemini(image_bytes: bytes, mime_type: str) -> PanelAnalys
         if m and m not in candidates:
             candidates.append(m)
 
-    # Batasi maksimal 5 kandidat per request agar respons tetap cepat
     candidates = candidates[:5]
     last_error: Optional[Exception] = None
     for model_name in candidates:
@@ -390,10 +481,12 @@ def analyze_panel_with_gemini(image_bytes: bytes, mime_type: str) -> PanelAnalys
     raise last_error or RuntimeError("Semua model Gemini gagal merespons.")
 
 
-def _safe_fallback_response(reason: str) -> PanelAnalyzeResponse:
+def _safe_fallback_response(reason: str, active_packs: List[str]) -> PanelAnalyzeResponse:
     """Kembalikan respons fallback aman agar aplikasi klien tidak crash saat AI gagal."""
     return PanelAnalyzeResponse(
-        soundpack="Original",
+        soundpack="Origin",
+        active_pack_ids=active_packs,
+        resolved_pack_id=ORIGIN_PACK_ID,
         analysis=PanelAnalysisResult(
             weather_or_setting="none",
             mood="neutral",
@@ -401,7 +494,7 @@ def _safe_fallback_response(reason: str) -> PanelAnalyzeResponse:
             confidence=0.0,
         ),
         ambient_track=STANDBY_TRACK,
-        ambient_asset_path=build_asset_path(STANDBY_TRACK),
+        ambient_asset_path=STANDBY_ASSET_PATH,
         sfx_tracks=[],
         sfx_asset_paths=[],
         should_switch=False,
@@ -417,6 +510,12 @@ def _safe_fallback_response(reason: str) -> PanelAnalyzeResponse:
 # ---------------------------------------------------------------------------
 
 router = APIRouter(prefix="/api/scanner", tags=["AI Comic Scanner"])
+
+
+@router.get("/soundpacks", response_model=List[SoundPackManifest])
+def get_soundpack_manifests():
+    """Daftar lengkap manifest soundpack (Origin + Premium) beserta slot & path asetnya."""
+    return list(SOUNDPACK_REGISTRY.values())
 
 
 @router.get("/models")
@@ -440,10 +539,14 @@ async def analyze_panel(
         default=None,
         description="Nama track ambient yang sedang diputar klien (opsional, untuk anti-flicker)",
     ),
+    active_pack_ids: Optional[str] = Form(
+        default=None,
+        description="Daftar ID soundpack aktif dipisah koma (mis. 'origin,fantasy_medieval')",
+    ),
 ):
     """
-    Analisis panel komik menggunakan Gemini 2.5 Flash dan kembalikan rekomendasi
-    audio soundpack Original (ambient loop + one-shot SFX + metadata transisi).
+    Analisis panel komik menggunakan Gemini Flash dan kembalikan rekomendasi audio
+    dari Merged Pool Soundpack aktif (ambient loop + one-shot SFX + metadata transisi).
     """
     content_type = (image.content_type or "").lower()
     if content_type in ("", "application/octet-stream") and image.filename:
@@ -462,7 +565,6 @@ async def analyze_panel(
             detail="Format file tidak valid. Harus berupa gambar (image/*).",
         )
 
-    # Baca maksimal MAX_IMAGE_BYTES + 1 byte untuk validasi ukuran aman di RAM
     image_bytes = await image.read(MAX_IMAGE_BYTES + 1)
     await image.close()
 
@@ -474,9 +576,13 @@ async def analyze_panel(
             detail="Ukuran gambar melebihi batas maksimal 8 MB.",
         )
 
+    raw_pack_list = [p.strip() for p in active_pack_ids.split(",") if p.strip()] if active_pack_ids else None
+    normalized_packs = normalize_active_pack_ids(raw_pack_list)
+
     t0 = time.perf_counter()
     print(
-        f"[AudiCo Scanner] Received {len(image_bytes) / 1024:.1f} KB ({content_type}), calling {GEMINI_MODEL}...",
+        f"[AudiCo Scanner] Received {len(image_bytes) / 1024:.1f} KB ({content_type}) "
+        f"| packs={normalized_packs} | calling {GEMINI_MODEL}...",
         flush=True,
     )
     try:
@@ -488,32 +594,44 @@ async def analyze_panel(
         logger.warning("Gagal menganalisis panel via Gemini API: %s", exc)
         print(f"[AudiCo Scanner] FALLBACK ERROR ({elapsed:.2f}s): {exc}", flush=True)
         return _safe_fallback_response(
-            f"Analisis AI sementara tidak tersedia (menggunakan fallback aman): {exc}"
+            f"Analisis AI sementara tidak tersedia (menggunakan fallback aman): {exc}",
+            active_packs=normalized_packs,
         )
 
     elapsed = time.perf_counter() - t0
     (
         ambient_track,
+        ambient_asset_path,
+        resolved_pack_id,
         sfx_tracks,
+        sfx_asset_paths,
         should_switch,
         transition_type,
         fade_duration_ms,
-    ) = resolve_audio_track(analysis, current_track=current_track)
+    ) = resolve_audio_track(
+        analysis,
+        current_track=current_track,
+        active_pack_ids=normalized_packs,
+    )
 
+    resolved_manifest = SOUNDPACK_REGISTRY.get(resolved_pack_id, ORIGIN_MANIFEST)
     print(
-        f"[AudiCo Scanner] Done in {elapsed:.2f}s | setting={analysis.weather_or_setting} "
-        f"mood={analysis.mood} conf={analysis.confidence:.2f} sfx={sfx_tracks} "
+        f"[AudiCo Scanner] Done in {elapsed:.2f}s | pack={resolved_pack_id} "
+        f"setting={analysis.weather_or_setting} mood={analysis.mood} "
+        f"conf={analysis.confidence:.2f} sfx={sfx_tracks} "
         f"-> track={ambient_track} (switch={should_switch}, type={transition_type})",
         flush=True,
     )
 
     return PanelAnalyzeResponse(
-        soundpack="Original",
+        soundpack=resolved_manifest.title,
+        active_pack_ids=normalized_packs,
+        resolved_pack_id=resolved_pack_id,
         analysis=analysis,
         ambient_track=ambient_track,
-        ambient_asset_path=build_asset_path(ambient_track),
+        ambient_asset_path=ambient_asset_path,
         sfx_tracks=sfx_tracks,
-        sfx_asset_paths=[build_asset_path(t) for t in sfx_tracks],
+        sfx_asset_paths=sfx_asset_paths,
         should_switch=should_switch,
         transition_type=transition_type,
         fade_duration_ms=fade_duration_ms,
