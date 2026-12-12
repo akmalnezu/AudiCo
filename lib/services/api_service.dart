@@ -8,9 +8,11 @@ import 'package:http/http.dart' as http;
 // ---------------------------------------------------------------------------
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode});
+  ApiException(this.message, {this.statusCode, this.code, this.email});
   final String message;
   final int? statusCode;
+  final String? code;
+  final String? email;
   @override
   String toString() => message;
 }
@@ -25,16 +27,48 @@ class ApiUser {
     required this.name,
     required this.email,
     required this.createdAt,
+    this.isEmailVerified = true,
+    this.authProvider = 'email',
+    this.avatarUrl,
   });
-  final String id, name, email;
+  final String id, name, email, authProvider;
+  final bool isEmailVerified;
+  final String? avatarUrl;
   final DateTime createdAt;
 
   factory ApiUser.fromJson(Map<String, dynamic> json) => ApiUser(
     id: json['id'] as String,
     name: json['name'] as String,
     email: json['email'] as String,
+    isEmailVerified: json['is_email_verified'] as bool? ?? true,
+    authProvider: json['auth_provider'] as String? ?? 'email',
+    avatarUrl: json['avatar_url'] as String?,
     createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
   );
+}
+
+class ApiRegisterOtpResult {
+  const ApiRegisterOtpResult({
+    required this.requiresOtp,
+    required this.email,
+    required this.expiresInSeconds,
+    required this.deliveryMode,
+    required this.message,
+  });
+  final bool requiresOtp;
+  final String email;
+  final int expiresInSeconds;
+  final String deliveryMode;
+  final String message;
+
+  factory ApiRegisterOtpResult.fromJson(Map<String, dynamic> json) =>
+      ApiRegisterOtpResult(
+        requiresOtp: json['requires_otp'] as bool? ?? true,
+        email: json['email'] as String? ?? '',
+        expiresInSeconds: (json['expires_in_seconds'] as num?)?.toInt() ?? 600,
+        deliveryMode: json['delivery_mode'] as String? ?? 'smtp',
+        message: json['message'] as String? ?? 'Kode OTP telah dikirim ke email Anda.',
+      );
 }
 
 class ApiSubscriptionStatus {
@@ -375,30 +409,112 @@ class ApiService {
     if (response.body.isEmpty) return <String, dynamic>{};
     final decoded = jsonDecode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final detail = (decoded is Map ? decoded['detail']?.toString() : null) ?? 'Permintaan gagal';
+      final rawDetail = decoded is Map ? decoded['detail'] : null;
+      if (rawDetail is Map) {
+        throw ApiException(
+          rawDetail['message']?.toString() ?? 'Permintaan gagal',
+          statusCode: response.statusCode,
+          code: rawDetail['code']?.toString(),
+          email: rawDetail['email']?.toString(),
+        );
+      }
+      final detail = rawDetail?.toString() ?? 'Permintaan gagal';
       throw ApiException(detail, statusCode: response.statusCode);
     }
     return decoded;
   }
 
   // -------------------------------------------------------------------------
-  // Auth
+  // Auth (Email + Password dengan OTP Email & Login Google)
   // -------------------------------------------------------------------------
 
-  /// Daftar atau login. Menyimpan token di memori.
+  /// Daftar akun baru dengan Email + Password -> server mengirim kode OTP ke email.
+  Future<ApiRegisterOtpResult> registerWithOtp({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/register',
+      {'name': name, 'email': email, 'password': password},
+    ) as Map<String, dynamic>;
+    return ApiRegisterOtpResult.fromJson(data);
+  }
+
+  /// Konfirmasi kode OTP 6 digit pendaftaran -> aktifkan akun & simpan JWT.
+  Future<ApiUser> verifyEmailOtp({
+    required String email,
+    required String otp,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/verify-otp',
+      {'email': email, 'otp': otp},
+    ) as Map<String, dynamic>;
+    _token = data['access_token'] as String;
+    return ApiUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  /// Kirim ulang kode OTP 6 digit ke email pengguna yang belum terverifikasi.
+  Future<ApiRegisterOtpResult> resendEmailOtp({required String email}) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/resend-otp',
+      {'email': email},
+    ) as Map<String, dynamic>;
+    return ApiRegisterOtpResult.fromJson(data);
+  }
+
+  /// Login dengan Email + Password (hanya untuk akun yang sudah terverifikasi OTP).
+  Future<ApiUser> loginWithEmail({
+    required String email,
+    required String password,
+  }) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/login',
+      {'email': email, 'password': password},
+    ) as Map<String, dynamic>;
+    _token = data['access_token'] as String;
+    return ApiUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  /// Ambil konfigurasi autentikasi publik dari backend (mis. GOOGLE_CLIENT_ID).
+  Future<String> getGoogleClientId() async {
+    try {
+      final data = await _request('GET', '/api/auth/config') as Map<String, dynamic>;
+      return (data['google_client_id'] as String? ?? '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Login / daftar instan menggunakan Google ID Token (Android) atau Access Token (Web).
+  Future<ApiUser> loginWithGoogle({String? idToken, String? accessToken}) async {
+    final data = await _request(
+      'POST',
+      '/api/auth/google',
+      {
+        if (idToken != null && idToken.isNotEmpty) 'id_token': idToken,
+        if (accessToken != null && accessToken.isNotEmpty) 'access_token': accessToken,
+      },
+    ) as Map<String, dynamic>;
+    _token = data['access_token'] as String;
+    return ApiUser.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  /// Helper kompatibilitas login email.
   Future<ApiUser> authenticate({
     required String name,
     required String email,
     required String password,
     required bool register,
   }) async {
-    final data = await _request(
-      'POST',
-      register ? '/api/auth/register' : '/api/auth/login',
-      {if (register) 'name': name, 'email': email, 'password': password},
-    ) as Map<String, dynamic>;
-    _token = data['access_token'] as String;
-    return ApiUser.fromJson(data['user'] as Map<String, dynamic>);
+    if (register) {
+      throw ApiException('Gunakan registerWithOtp() dan verifyEmailOtp() untuk pendaftaran.');
+    }
+    return loginWithEmail(email: email, password: password);
   }
 
   /// Ambil data profil pengguna yang sedang login.

@@ -86,7 +86,7 @@ class MarketplaceScreen extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (pack.isPro) _tag('PRO'),
+                    if (pack.isPremium) _tag('PREMIUM'),
                   ],
                 ),
                 const SizedBox(height: 5),
@@ -107,10 +107,10 @@ class MarketplaceScreen extends StatelessWidget {
                     const SizedBox(width: 8),
                     Flexible(
                       child: TextButton(
-                        onPressed: () => pack.isPro && !isPro
+                        onPressed: () => pack.isPremium && !isPro
                             ? onUpgrade()
                             : onPurchase(pack),
-                        child: Text(pack.isPro && !isPro ? 'PRO' : pack.price),
+                        child: Text(pack.isPremium && !isPro ? 'PRO' : pack.price),
                       ),
                     ),
                   ],

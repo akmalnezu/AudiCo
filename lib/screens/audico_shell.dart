@@ -11,6 +11,7 @@ import '../models/sound_pack.dart';
 import '../widgets/design.dart';
 import '../services/api_service.dart';
 import '../services/audio_service.dart';
+import '../services/google_auth_service.dart';
 import '../services/screen_scanner_service.dart';
 import '../services/panel_picker.dart';
 import '../services/token_storage.dart';
@@ -107,32 +108,52 @@ class _AudiCoShellState extends State<AudiCoShell> {
     );
   }
 
+  Future<void> _completeSignIn(ApiUser user) async {
+    if (api.token != null) {
+      await TokenStorage.saveToken(api.token!);
+    }
+    if (!mounted) return;
+    setState(() {
+      name = user.name;
+      email = user.email;
+      entered = true;
+    });
+    await syncUserData();
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    permissions();
+  }
+
   void auth(bool register) {
     Navigator.push(
       context,
       MaterialPageRoute<void>(
         builder: (c) => AuthScreen(
           register: register,
-          onDone: (n, e, p, isReg) async {
-            final user = await api.authenticate(
-              name: n,
-              email: e,
-              password: p,
-              register: isReg,
+          onLoginEmail: (e, p) async {
+            final user = await api.loginWithEmail(email: e, password: p);
+            await _completeSignIn(user);
+          },
+          onRegisterEmail: (n, e, p) =>
+              api.registerWithOtp(name: n, email: e, password: p),
+          onVerifyOtp: (e, otp) async {
+            final user = await api.verifyEmailOtp(email: e, otp: otp);
+            await _completeSignIn(user);
+          },
+          onResendOtp: (e) => api.resendEmailOtp(email: e),
+          onLoginGoogle: () async {
+            final serverClientId = GoogleAuthService.webClientId.isEmpty
+                ? await api.getGoogleClientId()
+                : GoogleAuthService.webClientId;
+            final tokens = await GoogleAuthService.signInAndGetTokens(
+              fallbackClientId: serverClientId,
             );
-            if (api.token != null) {
-              await TokenStorage.saveToken(api.token!);
-            }
-            if (!mounted) return;
-            setState(() {
-              name = user.name;
-              email = user.email;
-              entered = true;
-            });
-            await syncUserData();
-            if (!mounted) return;
-            Navigator.pop(c);
-            permissions();
+            if (tokens == null) return; // Pengguna membatalkan popup Google
+            final user = await api.loginWithGoogle(
+              idToken: tokens.idToken,
+              accessToken: tokens.accessToken,
+            );
+            await _completeSignIn(user);
           },
         ),
       ),
@@ -519,6 +540,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
       await _stopNativeScan();
       await audio.stop();
       await api.logout();
+      await GoogleAuthService.signOut();
       await TokenStorage.clearToken();
       setState(() {
         entered = false;

@@ -33,9 +33,20 @@ from sqlalchemy import (
     String,
     create_engine,
     select,
+    text,
+    update,
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
+from auth_utils import (
+    generate_otp_code,
+    hash_otp_code,
+    parse_google_client_ids,
+    send_otp_email,
+    verify_google_access_token,
+    verify_google_id_token,
+    verify_otp_hash,
+)
 from scanner import router as scanner_router
 
 load_dotenv()
@@ -56,6 +67,21 @@ class Settings(BaseSettings):
     midtrans_server_key: str = os.getenv("MIDTRANS_SERVER_KEY", "")
     midtrans_is_production: bool = os.getenv("MIDTRANS_IS_PRODUCTION", "false").lower() == "true"
 
+    # Konfigurasi Email OTP (SMTP) — diambil dari environment variable (.env)
+    smtp_host: str = os.getenv("SMTP_HOST", "")
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user: str = os.getenv("SMTP_USER", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from_email: str = os.getenv("SMTP_FROM_EMAIL", "")
+    smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "AudiCo")
+    smtp_use_tls: bool = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+    otp_expire_minutes: int = int(os.getenv("OTP_EXPIRE_MINUTES", "10"))
+    otp_max_attempts: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
+    otp_resend_cooldown_seconds: int = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "30"))
+
+    # Konfigurasi Google OAuth — Web Client ID dari Google Cloud Console
+    google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "")
+
 
 settings = Settings()
 DATABASE_URL = (
@@ -75,9 +101,25 @@ class User(Base):
     id = Column(String(36), primary_key=True, default=lambda: str(uuid4()))
     name = Column(String(100), nullable=False)
     email = Column(String(150), unique=True, index=True, nullable=False)
-    password_hash = Column(String(255), nullable=False)
+    password_hash = Column(String(255), nullable=True)
+    is_email_verified = Column(Boolean, default=True, nullable=False)
+    google_sub = Column(String(128), unique=True, index=True, nullable=True)
+    auth_provider = Column(String(30), default="email", nullable=False)
+    avatar_url = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class EmailOtp(Base):
+    __tablename__ = "email_otps"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    email = Column(String(150), index=True, nullable=False)
+    otp_hash = Column(String(255), nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
+    is_used = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class SubscriptionPlan(Base):
@@ -164,6 +206,9 @@ class UserOut(BaseModel):
     id: str
     name: str
     email: EmailStr
+    is_email_verified: bool = True
+    auth_provider: str = "email"
+    avatar_url: Optional[str] = None
     created_at: datetime
 
 
@@ -174,6 +219,28 @@ class AuthIn(BaseModel):
 
 class RegisterIn(AuthIn):
     name: str = Field(min_length=1, max_length=100)
+
+
+class RegisterOtpOut(BaseModel):
+    requires_otp: bool = True
+    email: EmailStr
+    expires_in_seconds: int
+    delivery_mode: str = "smtp"
+    message: str
+
+
+class VerifyOtpIn(BaseModel):
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendOtpIn(BaseModel):
+    email: EmailStr
+
+
+class GoogleAuthIn(BaseModel):
+    id_token: Optional[str] = Field(default=None, min_length=20)
+    access_token: Optional[str] = Field(default=None, min_length=20)
 
 
 class AuthOut(BaseModel):
@@ -300,14 +367,100 @@ def hash_password(password: str) -> str:
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(pwd_bytes, salt).decode('utf-8')
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
+def verify_password(plain_password: str, hashed_password: Optional[str]) -> bool:
+    if not hashed_password:
+        return False
     try:
         pwd_bytes = plain_password.encode('utf-8')[:72]
         return bcrypt.checkpw(pwd_bytes, hashed_password.encode('utf-8'))
     except Exception:
         return False
 
+
+def ensure_auth_schema() -> None:
+    """
+    Migrasi aman & idempoten khusus tabel autentikasi (`users` & `email_otps`)
+    saat server dinyalakan, tanpa menyentuh tabel payment/soundpack/transaksi.
+    Akun lama yang sudah ada tetap berstatus `is_email_verified = TRUE`.
+    """
+    try:
+        with engine.begin() as conn:
+            existing_cols = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
+                        "WHERE TABLE_SCHEMA = :db AND TABLE_NAME = 'users'"
+                    ),
+                    {"db": settings.db_name},
+                )
+            }
+            if not existing_cols:
+                return
+            if "is_email_verified" not in existing_cols:
+                conn.execute(
+                    text("ALTER TABLE users ADD COLUMN is_email_verified TINYINT(1) NOT NULL DEFAULT 1")
+                )
+            if "google_sub" not in existing_cols:
+                conn.execute(
+                    text("ALTER TABLE users ADD COLUMN google_sub VARCHAR(128) NULL UNIQUE")
+                )
+            if "auth_provider" not in existing_cols:
+                conn.execute(
+                    text("ALTER TABLE users ADD COLUMN auth_provider VARCHAR(30) NOT NULL DEFAULT 'email'")
+                )
+            if "avatar_url" not in existing_cols:
+                conn.execute(
+                    text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(500) NULL")
+                )
+            # Izinkan password_hash NULL untuk akun yang mendaftar langsung via Google
+            conn.execute(text("ALTER TABLE users MODIFY COLUMN password_hash VARCHAR(255) NULL"))
+
+            # Buat tabel email_otps jika belum ada
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS email_otps ("
+                    "id CHAR(36) PRIMARY KEY, "
+                    "user_id CHAR(36) NOT NULL, "
+                    "email VARCHAR(150) NOT NULL, "
+                    "otp_hash VARCHAR(255) NOT NULL, "
+                    "expires_at DATETIME NOT NULL, "
+                    "attempts INT NOT NULL DEFAULT 0, "
+                    "is_used TINYINT(1) NOT NULL DEFAULT 0, "
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "INDEX idx_email_otps_user (user_id), "
+                    "INDEX idx_email_otps_email (email), "
+                    "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+                    ") CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                )
+            )
+
+            # Pasang trigger BEFORE DELETE pada users agar seluruh child otomatis terhapus
+            conn.execute(text("DROP TRIGGER IF EXISTS trg_users_before_delete"))
+            conn.execute(
+                text(
+                    "CREATE TRIGGER trg_users_before_delete "
+                    "BEFORE DELETE ON users "
+                    "FOR EACH ROW "
+                    "BEGIN "
+                    "  DELETE FROM email_otps WHERE user_id = OLD.id; "
+                    "  DELETE FROM daily_ai_usage WHERE user_id = OLD.id; "
+                    "  DELETE FROM user_sound_packs WHERE user_id = OLD.id; "
+                    "  DELETE FROM subscriptions WHERE user_id = OLD.id; "
+                    "  DELETE FROM payments WHERE user_id = OLD.id; "
+                    "END"
+                )
+            )
+    except Exception as exc:
+        print(f"[AudiCo Auth] Peringatan migrasi skema auth (akan dicoba saat DB aktif): {exc}", flush=True)
+
+
 app = FastAPI(title="AudiCo API", version="1.0.0", description="Backend REST API aplikasi AudiCo")
+
+
+@app.on_event("startup")
+def _startup_auth_schema():
+    ensure_auth_schema()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[x.strip() for x in settings.cors_origins.split(",")],
@@ -704,32 +857,268 @@ def health():
     return {"status": "ok", "timestamp": datetime.utcnow().isoformat()}
 
 
+@app.get("/api/auth/config", tags=["Auth"])
+def auth_public_config():
+    """Konfigurasi autentikasi publik untuk klien Flutter (Web Client ID dari .env)."""
+    cids = parse_google_client_ids(settings.google_client_id)
+    return {
+        "google_client_id": cids[0] if cids else "",
+        "google_enabled": bool(cids),
+    }
+
+
 # ---------------------------------------------------------------------------
-# Auth
+# Auth (Email + Password dengan OTP Email & Login Google OAuth)
 # ---------------------------------------------------------------------------
 
-@app.post("/api/auth/register", response_model=AuthOut, status_code=201, tags=["Auth"])
+def _issue_and_send_otp(user: User, session: Session) -> RegisterOtpOut:
+    """Nonaktifkan OTP lama, buat OTP 6 digit baru, simpan hash ke DB, lalu kirim via email/SMTP."""
+    now = datetime.utcnow()
+    expire_minutes = max(1, settings.otp_expire_minutes)
+    otp_code = generate_otp_code(6)
+    otp_hashed = hash_otp_code(user.email, otp_code, settings.jwt_secret)
+
+    # Nonaktifkan seluruh OTP sebelumnya milik user ini
+    session.execute(
+        update(EmailOtp)
+        .where(EmailOtp.user_id == user.id, EmailOtp.is_used == False)
+        .values(is_used=True)
+    )
+    session.add(
+        EmailOtp(
+            id=str(uuid4()),
+            user_id=user.id,
+            email=user.email,
+            otp_hash=otp_hashed,
+            expires_at=now + timedelta(minutes=expire_minutes),
+            attempts=0,
+            is_used=False,
+        )
+    )
+    session.commit()
+
+    try:
+        delivery_mode, _ = send_otp_email(
+            to_email=user.email,
+            user_name=user.name,
+            otp_code=otp_code,
+            expire_minutes=expire_minutes,
+            smtp_host=settings.smtp_host,
+            smtp_port=settings.smtp_port,
+            smtp_user=settings.smtp_user,
+            smtp_password=settings.smtp_password,
+            smtp_from_email=settings.smtp_from_email,
+            smtp_from_name=settings.smtp_from_name,
+            smtp_use_tls=settings.smtp_use_tls,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    msg = (
+        f"Kode OTP 6 digit telah dikirim ke {user.email}. Berlaku {expire_minutes} menit."
+        if delivery_mode == "smtp"
+        else f"Kode OTP 6 digit siap diverifikasi (Mode Dev: SMTP belum diisi, cek terminal backend). Berlaku {expire_minutes} menit."
+    )
+    return RegisterOtpOut(
+        requires_otp=True,
+        email=user.email,
+        expires_in_seconds=expire_minutes * 60,
+        delivery_mode=delivery_mode,
+        message=msg,
+    )
+
+
+@app.post("/api/auth/register", response_model=RegisterOtpOut, status_code=201, tags=["Auth"])
 def register(data: RegisterIn, session: Session = Depends(get_db)):
-    """Daftar akun baru."""
-    if session.scalar(select(User).where(User.email == data.email.lower())):
-        raise HTTPException(409, "Email sudah terdaftar")
+    """
+    Daftar akun baru menggunakan Email + Password.
+    Wajib konfirmasi kode OTP 6 digit yang dikirim ke email sebelum bisa login.
+    Jika email sudah ada tetapi belum terverifikasi, perbarui data dan kirim ulang OTP.
+    """
+    normalized_email = data.email.strip().lower()
+    existing = session.scalar(select(User).where(User.email == normalized_email))
+    if existing:
+        if existing.is_email_verified:
+            raise HTTPException(409, "Email sudah terdaftar dan terverifikasi. Silakan login.")
+        # Akun belum terverifikasi -> izinkan pembaruan data & kirim ulang OTP
+        existing.name = data.name.strip()
+        existing.password_hash = hash_password(data.password)
+        existing.auth_provider = "email"
+        session.flush()
+        return _issue_and_send_otp(existing, session)
+
     user = User(
         name=data.name.strip(),
-        email=data.email.lower(),
+        email=normalized_email,
         password_hash=hash_password(data.password),
+        is_email_verified=False,
+        auth_provider="email",
     )
     session.add(user)
+    session.flush()
+    return _issue_and_send_otp(user, session)
+
+
+@app.post("/api/auth/verify-otp", response_model=AuthOut, tags=["Auth"])
+def verify_email_otp(data: VerifyOtpIn, session: Session = Depends(get_db)):
+    """Verifikasi kode OTP 6 digit pendaftaran, aktifkan akun, lalu terbitkan JWT."""
+    normalized_email = data.email.strip().lower()
+    user = session.scalar(select(User).where(User.email == normalized_email))
+    if not user:
+        raise HTTPException(404, "Akun dengan email tersebut tidak ditemukan.")
+    if user.is_email_verified:
+        raise HTTPException(400, "Email sudah terverifikasi. Silakan langsung login.")
+
+    otp_row = session.scalar(
+        select(EmailOtp)
+        .where(EmailOtp.user_id == user.id, EmailOtp.is_used == False)
+        .order_by(EmailOtp.created_at.desc())
+    )
+    if not otp_row:
+        raise HTTPException(400, "Kode OTP tidak ditemukan atau sudah tidak berlaku. Silakan kirim ulang OTP.")
+
+    now = datetime.utcnow()
+    if now > otp_row.expires_at:
+        otp_row.is_used = True
+        session.commit()
+        raise HTTPException(400, "Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode OTP baru.")
+
+    if otp_row.attempts >= settings.otp_max_attempts:
+        otp_row.is_used = True
+        session.commit()
+        raise HTTPException(429, "Batas percobaan OTP terlampaui. Silakan kirim ulang kode OTP baru.")
+
+    if not verify_otp_hash(normalized_email, data.otp, otp_row.otp_hash, settings.jwt_secret):
+        otp_row.attempts += 1
+        remaining = max(0, settings.otp_max_attempts - otp_row.attempts)
+        if remaining == 0:
+            otp_row.is_used = True
+        session.commit()
+        if remaining == 0:
+            raise HTTPException(429, "Kode OTP salah dan batas percobaan habis. Silakan kirim ulang OTP baru.")
+        raise HTTPException(400, f"Kode OTP tidak cocok. Sisa percobaan: {remaining}.")
+
+    # OTP valid -> verifikasi email, nonaktifkan seluruh OTP user, terbitkan JWT
+    user.is_email_verified = True
+    session.execute(
+        update(EmailOtp)
+        .where(EmailOtp.user_id == user.id, EmailOtp.is_used == False)
+        .values(is_used=True)
+    )
     session.commit()
     session.refresh(user)
     return AuthOut(access_token=make_token(user), user=user)
 
 
+@app.post("/api/auth/resend-otp", response_model=RegisterOtpOut, tags=["Auth"])
+def resend_email_otp(data: ResendOtpIn, session: Session = Depends(get_db)):
+    """Kirim ulang kode OTP 6 digit untuk akun yang belum terverifikasi."""
+    normalized_email = data.email.strip().lower()
+    user = session.scalar(select(User).where(User.email == normalized_email))
+    if not user:
+        raise HTTPException(404, "Akun dengan email tersebut tidak ditemukan.")
+    if user.is_email_verified:
+        raise HTTPException(400, "Email sudah terverifikasi. Silakan langsung login.")
+
+    latest = session.scalar(
+        select(EmailOtp)
+        .where(EmailOtp.user_id == user.id)
+        .order_by(EmailOtp.created_at.desc())
+    )
+    if latest:
+        elapsed = (datetime.utcnow() - latest.created_at).total_seconds()
+        cooldown = max(5, settings.otp_resend_cooldown_seconds)
+        if elapsed < cooldown:
+            wait_sec = int(cooldown - elapsed) + 1
+            raise HTTPException(
+                429,
+                f"Tunggu {wait_sec} detik sebelum mengirim ulang kode OTP.",
+            )
+
+    return _issue_and_send_otp(user, session)
+
+
 @app.post("/api/auth/login", response_model=AuthOut, tags=["Auth"])
 def login(data: AuthIn, session: Session = Depends(get_db)):
-    """Login dan dapatkan JWT."""
-    user = session.scalar(select(User).where(User.email == data.email.lower()))
-    if not user or not verify_password(data.password, user.password_hash):
+    """Login menggunakan Email + Password (hanya untuk akun yang sudah konfirmasi OTP)."""
+    normalized_email = data.email.strip().lower()
+    user = session.scalar(select(User).where(User.email == normalized_email))
+    if not user:
         raise HTTPException(401, "Email atau password salah")
+    if not user.password_hash:
+        raise HTTPException(
+            400,
+            "Akun ini terdaftar menggunakan Google. Silakan masuk dengan tombol Login Google.",
+        )
+    if not verify_password(data.password, user.password_hash):
+        raise HTTPException(401, "Email atau password salah")
+    if not user.is_email_verified:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "EMAIL_NOT_VERIFIED",
+                "email": user.email,
+                "message": "Email belum diverifikasi. Silakan masukkan kode OTP atau kirim ulang OTP.",
+            },
+        )
+    return AuthOut(access_token=make_token(user), user=user)
+
+
+@app.post("/api/auth/google", response_model=AuthOut, tags=["Auth"])
+def google_login(data: GoogleAuthIn, session: Session = Depends(get_db)):
+    """
+    Login / Daftar instan menggunakan Google ID Token dari klien Flutter (`google_sign_in`).
+    Menautkan akun berdasarkan `google_sub` atau `email` agar riwayat pembelian & soundpack
+    tetap konsisten dalam satu profil user.
+    """
+    allowed_ids = parse_google_client_ids(settings.google_client_id)
+    try:
+        if data.id_token:
+            info = verify_google_id_token(data.id_token, allowed_ids)
+        elif data.access_token:
+            info = verify_google_access_token(data.access_token, allowed_ids)
+        else:
+            raise ValueError("Token Google (id_token atau access_token) wajib dikirim.")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+
+    google_sub = info["google_sub"]
+    email = info["email"]
+    name = info["name"]
+    avatar_url = info["avatar_url"] or None
+
+    # 1. Cari berdasarkan google_sub lebih dulu
+    user = session.scalar(select(User).where(User.google_sub == google_sub))
+
+    # 2. Jika belum tertaut, cari berdasarkan email agar akun & riwayat soundpack menyatu
+    if not user:
+        user = session.scalar(select(User).where(User.email == email))
+        if user:
+            user.google_sub = google_sub
+            user.is_email_verified = True
+            if avatar_url and not user.avatar_url:
+                user.avatar_url = avatar_url
+            if user.auth_provider == "email":
+                user.auth_provider = "email,google"
+        else:
+            user = User(
+                name=name,
+                email=email,
+                password_hash=None,
+                is_email_verified=True,
+                google_sub=google_sub,
+                auth_provider="google",
+                avatar_url=avatar_url,
+            )
+            session.add(user)
+    else:
+        if avatar_url and user.avatar_url != avatar_url:
+            user.avatar_url = avatar_url
+
+    session.commit()
+    session.refresh(user)
     return AuthOut(access_token=make_token(user), user=user)
 
 
@@ -765,6 +1154,8 @@ def change_password(
     session: Session = Depends(get_db),
 ):
     """Ubah password pengguna. Butuh password lama yang benar."""
+    if not user.password_hash:
+        raise HTTPException(400, "Akun Google tidak memiliki kata sandi email untuk diubah.")
     if not verify_password(data.old_password, user.password_hash):
         raise HTTPException(400, "Password lama tidak cocok")
     if data.old_password == data.new_password:
