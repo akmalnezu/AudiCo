@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AudiCo — Komikmu Punya Suara | Audio Imersif AI untuk Komik Android</title>
+  <meta
+    name="description"
+    content="AudiCo adalah aplikasi screen overlay Android pemutar audio ambient adaptif berbasis AI saat membaca komik, webtoon, manga, atau novel di layar HP."
+  />
+  <meta name="theme-color" content="#133A27" />
+
+  <!-- Google Fonts: Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            audico: {
+              bg: "#133A27",
+              deep: "#0D281B",
+              surface: "#1A4731",
+              lime: "#D7F858",
+              muted: "#B8C9C0",
+            },
+          },
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', "system-ui", "sans-serif"],
+          },
+        },
+      },
+    };
+  </script>
+
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./config.js"></script>
+</head>
+<body class="text-white antialiased selection:bg-[#D7F858] selection:text-[#133A27]">
+
+  <!-- ===================================================================== -->
+  <!-- A. NAVBAR (STICKY TOP)                                                -->
+  <!-- ===================================================================== -->
+  <header class="sticky top-0 z-50 border-b border-[#D7F858]/15 bg-[#133A27]/85 backdrop-blur-xl">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+      <!-- Logo Resmi AudiCo (Kotak Putih + 5 Batang Gelombang Hijau Gelap) -->
+      <a href="#" class="flex items-center gap-3 focus:outline-none">
+        <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white shadow-md">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.5" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+            <rect x="6.6" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+            <rect x="10.7" y="3" width="2.6" height="18" rx="1.3" fill="#133A27" />
+            <rect x="14.8" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+            <rect x="18.9" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+          </svg>
+        </span>
+        <span class="text-xl font-extrabold tracking-tight text-white">AudiCo</span>
+      </a>
+
+      <!-- Menu Navigasi Desktop -->
+      <nav class="hidden items-center gap-7 text-sm font-medium text-[#B8C9C0] md:flex">
+        <a href="#fitur" class="transition hover:text-[#D7F858]">Fitur</a>
+        <a href="#cara-pakai" class="transition hover:text-[#D7F858]">Cara Pakai</a>
+        <a href="#soundpack" class="transition hover:text-[#D7F858]">Soundpack</a>
+        <a href="#perbandingan" class="transition hover:text-[#D7F858]">Gratis vs Pro</a>
+        <a href="#faq" class="transition hover:text-[#D7F858]">FAQ</a>
+      </nav>
+
+      <!-- CTA Kanan + Hamburger Mobile -->
+      <div class="flex items-center gap-3">
+        <a
+          href="#download"
+          class="btn-lime inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm shadow-sm sm:px-5"
+        >
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Download APK</span>
+        </a>
+
+        <button
+          id="mobile-menu-btn"
+          type="button"
+          aria-label="Buka menu navigasi"
+          class="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#D7F858]/25 bg-white/5 text-white md:hidden"
+        >
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Drawer Mobile -->
+    <div id="mobile-menu" class="hidden border-t border-[#D7F858]/15 bg-[#0D281B]/95 px-4 py-4 md:hidden">
+      <div class="flex flex-col gap-3 text-sm font-semibold text-[#B8C9C0]">
+        <a href="#fitur" class="mobile-nav-link rounded-xl px-3 py-2 hover:bg-white/5 hover:text-[#D7F858]">Fitur</a>
+        <a href="#cara-pakai" class="mobile-nav-link rounded-xl px-3 py-2 hover:bg-white/5 hover:text-[#D7F858]">Cara Pakai</a>
+        <a href="#soundpack" class="mobile-nav-link rounded-xl px-3 py-2 hover:bg-white/5 hover:text-[#D7F858]">Soundpack</a>
+        <a href="#perbandingan" class="mobile-nav-link rounded-xl px-3 py-2 hover:bg-white/5 hover:text-[#D7F858]">Gratis vs Pro</a>
+        <a href="#faq" class="mobile-nav-link rounded-xl px-3 py-2 hover:bg-white/5 hover:text-[#D7F858]">FAQ</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- =================================================================== -->
+    <!-- B. HERO SECTION                                                     -->
+    <!-- =================================================================== -->
+    <section class="relative overflow-hidden py-16 sm:py-24 lg:py-28">
+      <div class="mx-auto grid max-w-6xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-12 lg:gap-10 lg:px-8">
+        <!-- Teks Hero (Kiri) -->
+        <div class="lg:col-span-6">
+          <div class="inline-flex items-center gap-2 rounded-full border border-[#D7F858]/30 bg-[#1A4731]/70 px-3.5 py-1.5 text-xs font-bold tracking-widest text-[#D7F858] uppercase">
+            <span class="h-2 w-2 rounded-full bg-[#D7F858] animate-pulse"></span>
+            AUDIO IMERSIF UNTUK KOMIK
+          </div>
+
+          <h1 class="mt-5 text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
+            Komikmu punya <span class="text-[#D7F858]">suara.</span>
+          </h1>
+
+          <p class="mt-6 text-base leading-relaxed text-[#B8C9C0] sm:text-lg">
+            Temukan suasana di setiap panel komik secara real-time dengan AI. AudiCo berjalan sebagai
+            <strong class="font-semibold text-white">screen overlay</strong> di atas aplikasi baca komik atau
+            browser favoritmu, memutar <strong class="font-semibold text-white">Ambient Latar</strong>,
+            <strong class="font-semibold text-white">Ambient Mood</strong>, dan
+            <strong class="font-semibold text-white">Oneshot SFX</strong> secara otomatis dengan kontrol
+            praktis langsung dari panel notifikasi Android.
+          </p>
+
+          <!-- Tombol CTA Hero -->
+          <div class="mt-8 flex flex-col gap-3.5 sm:flex-row sm:items-center">
+            <a
+              href="#download"
+              class="btn-lime inline-flex items-center justify-center gap-2.5 rounded-2xl px-7 py-4 text-base shadow-lg"
+            >
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Download APK Sekarang</span>
+            </a>
+
+            <a
+              href="#cara-pakai"
+              class="btn-outline inline-flex items-center justify-center gap-2 rounded-2xl px-7 py-4 text-base font-semibold"
+            >
+              <span>Lihat Cara Pakai</span>
+              <svg class="h-4 w-4 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="12 5 19 12 12 19" />
+              </svg>
+            </a>
+          </div>
+
+          <!-- Info Ringkas Kepercayaan -->
+          <div class="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium text-[#B8C9C0]">
+            <span class="inline-flex items-center gap-1.5">
+              <span class="h-1.5 w-1.5 rounded-full bg-[#D7F858]"></span>
+              <span data-config="MIN_ANDROID">Android 8.0+</span>
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="h-1.5 w-1.5 rounded-full bg-[#D7F858]"></span>
+              Gratis dengan Soundpack Original
+            </span>
+            <span class="inline-flex items-center gap-1.5">
+              <span class="h-1.5 w-1.5 rounded-full bg-[#D7F858]"></span>
+              Privasi Terjaga • Tanpa Simpan Layar
+            </span>
+          </div>
+        </div>
+
+        <!-- Visual Mockup Interaktif Layar HP AudiCo (Kanan) -->
+        <div class="flex justify-center lg:col-span-6 lg:justify-end">
+          <div class="relative w-full max-w-[360px]">
+            <!-- Glow Latar -->
+            <div class="pointer-events-none absolute -inset-6 rounded-full bg-[#D7F858]/10 blur-3xl"></div>
+
+            <!-- Bingkai HP Android -->
+            <div class="relative overflow-hidden rounded-[38px] border-2 border-[#D7F858]/30 bg-[#133A27] p-5 shadow-2xl">
+              <!-- Status Bar Android -->
+              <div class="mb-4 flex items-center justify-between px-2 text-[11px] font-semibold text-[#B8C9C0]">
+                <span>20:15</span>
+                <div class="h-4 w-20 rounded-full bg-[#0D281B]"></div>
+                <div class="flex items-center gap-1.5">
+                  <span>5G</span>
+                  <span class="rounded bg-[#D7F858]/20 px-1.5 py-0.5 text-[10px] text-[#D7F858]">AI ON</span>
+                </div>
+              </div>
+
+              <!-- Panel Notifikasi Kontrol Audio Android (Interaktif) -->
+              <div class="mb-5 rounded-2xl border border-[#D7F858]/25 bg-[#0D281B]/95 p-3.5 shadow-lg">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <rect x="2.5" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+                        <rect x="6.6" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+                        <rect x="10.7" y="3" width="2.6" height="18" rx="1.3" fill="#133A27" />
+                        <rect x="14.8" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+                        <rect x="18.9" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+                      </svg>
+                    </span>
+                    <div class="min-w-0">
+                      <p class="truncate text-xs font-bold text-white" id="mockup-scene-title">
+                        Detected: Rain / Tense Scene
+                      </p>
+                      <p class="truncate text-[11px] text-[#D7F858]" id="mockup-pack-label">
+                        Soundpack: Original • 3 Layer Aktif
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    id="mockup-play-btn"
+                    type="button"
+                    aria-label="Putar atau jeda simulasi audio"
+                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D7F858] text-[#133A27] transition hover:brightness-105"
+                  >
+                    <svg id="mockup-pause-icon" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                      <rect x="6" y="4" width="4" height="16" rx="1" />
+                      <rect x="14" y="4" width="4" height="16" rx="1" />
+                    </svg>
+                    <svg id="mockup-play-icon" class="hidden h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="6 4 20 12 6 20 6 4" />
+                    </svg>
+                  </button>
+                </div>
+
+                <!-- Pilihan Ganti Adegan / Soundpack Interaktif -->
+                <div class="mt-3 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    data-scene="rain"
+                    class="scene-chip rounded-lg bg-[#D7F858] px-2.5 py-1 text-[10px] font-bold text-[#133A27]"
+                  >
+                    Rain / Tense
+                  </button>
+                  <button
+                    type="button"
+                    data-scene="fantasy"
+                    class="scene-chip rounded-lg bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-[#B8C9C0] hover:bg-white/15"
+                  >
+                    Castle / Heroic
+                  </button>
+                  <button
+                    type="button"
+                    data-scene="romance"
+                    class="scene-chip rounded-lg bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-[#B8C9C0] hover:bg-white/15"
+                  >
+                    Cafe / Romantic
+                  </button>
+                </div>
+              </div>
+
+              <!-- Visual Khas Layar Pembuka AudiCo (Pulse Rings + Lingkaran Lime 5 Batang) -->
+              <div class="relative flex flex-col items-center justify-center py-8">
+                <div class="relative flex h-44 w-44 items-center justify-center">
+                  <span class="pulse-ring-3 absolute inset-0 rounded-full border border-[#D7F858]/20"></span>
+                  <span class="pulse-ring-2 absolute inset-4 rounded-full border border-[#D7F858]/35"></span>
+                  <span class="pulse-ring-1 absolute inset-8 rounded-full border border-[#D7F858]/55"></span>
+
+                  <!-- Lingkaran Utama Lime #D7F858 dengan 5 Batang Gelombang -->
+                  <div class="relative z-10 flex h-24 w-24 items-center justify-center rounded-full bg-[#D7F858] shadow-[0_0_40px_rgba(215,248,88,0.45)]">
+                    <svg width="46" height="46" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <rect x="2.5" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+                      <rect x="6.6" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+                      <rect x="10.7" y="3" width="2.6" height="18" rx="1.3" fill="#133A27" />
+                      <rect x="14.8" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+                      <rect x="18.9" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+                    </svg>
+                  </div>
+                </div>
+
+                <!-- 9 Batang Equalizer Lime Berdenyut -->
+                <div id="hero-equalizer" class="mt-4 flex h-11 items-center justify-center gap-1.5">
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                  <span class="eq-bar w-1.5 rounded-full bg-[#D7F858]"></span>
+                </div>
+
+                <!-- 3 Layer Active Indicator -->
+                <div class="mt-5 grid w-full grid-cols-3 gap-2 text-center">
+                  <div class="rounded-xl border border-[#D7F858]/15 bg-white/5 px-2 py-2">
+                    <p class="text-[9px] font-semibold uppercase tracking-wider text-[#B8C9C0]">Latar</p>
+                    <p id="layer-setting" class="mt-0.5 truncate text-[11px] font-bold text-white">Rain</p>
+                  </div>
+                  <div class="rounded-xl border border-[#D7F858]/15 bg-white/5 px-2 py-2">
+                    <p class="text-[9px] font-semibold uppercase tracking-wider text-[#B8C9C0]">Mood</p>
+                    <p id="layer-mood" class="mt-0.5 truncate text-[11px] font-bold text-[#D7F858]">Heartbeat</p>
+                  </div>
+                  <div class="rounded-xl border border-[#D7F858]/15 bg-white/5 px-2 py-2">
+                    <p class="text-[9px] font-semibold uppercase tracking-wider text-[#B8C9C0]">SFX</p>
+                    <p id="layer-sfx" class="mt-0.5 truncate text-[11px] font-bold text-white">Sword Fight</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- C. FITUR UTAMA                                                      -->
+    <!-- =================================================================== -->
+    <section id="fitur" class="border-t border-[#D7F858]/10 bg-[#0D281B]/65 py-20 sm:py-24">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center">
+          <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">FITUR UNGGULAN</p>
+          <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            Dirancang khusus untuk bikin tiap panel terasa hidup.
+          </h2>
+          <p class="mt-4 text-base text-[#B8C9C0]">
+            Tidak perlu pindah aplikasi atau konversi file. Cukup aktifkan AudiCo, lalu baca komik seperti biasa.
+          </p>
+        </div>
+
+        <div class="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <!-- Fitur 1 -->
+          <div class="audico-card rounded-2xl p-6">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-[#D7F858]/15 text-[#D7F858]">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </div>
+            <h3 class="mt-5 text-lg font-bold text-white">Screen Overlay Universal</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Bekerja langsung di atas aplikasi baca komik atau browser favoritmu (Webtoon, Mihon/Tachiyomi, PDF, browser) tanpa harus mengimpor file komik.
+            </p>
+          </div>
+
+          <!-- Fitur 2 -->
+          <div class="audico-card rounded-2xl p-6">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-[#D7F858]/15 text-[#D7F858]">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z" />
+                <path d="M4.93 10.93a8 8 0 0 0 14.14 0" />
+                <path d="M12 18v4" />
+                <path d="M8 22h8" />
+              </svg>
+            </div>
+            <h3 class="mt-5 text-lg font-bold text-white">Deteksi Adegan AI Real-Time</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Mengenali latar tempat, cuaca (hujan, malam, hutan, keramaian), dan ketegangan suasana pada panel komik secara otomatis.
+            </p>
+          </div>
+
+          <!-- Fitur 3 -->
+          <div class="audico-card rounded-2xl p-6">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-[#D7F858]/15 text-[#D7F858]">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                <polyline points="2 17 12 22 22 17" />
+                <polyline points="2 12 12 17 22 12" />
+              </svg>
+            </div>
+            <h3 class="mt-5 text-lg font-bold text-white">3 Lapisan Audio Dinamis</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Memadukan <span class="text-white font-medium">Ambient Latar</span>, <span class="text-white font-medium">Ambient Mood</span>, dan <span class="text-white font-medium">Oneshot SFX</span> agar transisi suara terasa hidup dan alami.
+            </p>
+          </div>
+
+          <!-- Fitur 4 -->
+          <div class="audico-card rounded-2xl p-6">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-[#D7F858]/15 text-[#D7F858]">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+            </div>
+            <h3 class="mt-5 text-lg font-bold text-white">Kontrol Praktis di Panel Notifikasi</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Atur pemutaran, jeda, atau ganti soundpack langsung dari bilah notifikasi Android seperti pemutar musik tanpa menghalangi layar baca.
+            </p>
+          </div>
+
+          <!-- Fitur 5 -->
+          <div class="audico-card rounded-2xl p-6">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-[#D7F858]/15 text-[#D7F858]">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </div>
+            <h3 class="mt-5 text-lg font-bold text-white">Koleksi Soundpack Bertema</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Tersedia paket bawaan <span class="text-white font-medium">Original</span> serta beragam paket khusus seperti <span class="text-white font-medium">Fantasy &amp; Medieval</span> hingga <span class="text-white font-medium">Romance &amp; Slice of Life</span> yang dapat diunduh modular.
+            </p>
+          </div>
+
+          <!-- Fitur 6 -->
+          <div class="audico-card rounded-2xl p-6">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-[#D7F858]/15 text-[#D7F858]">
+              <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+            </div>
+            <h3 class="mt-5 text-lg font-bold text-white">Hemat Baterai &amp; Privasi Terjaga</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Pemrosesan layar ringan di perangkat dengan mode <span class="text-white font-medium">standby</span> cerdas saat halaman tidak berubah, tanpa pernah menyimpan gambar panelmu.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- D. CARA PAKAI (STEP-BY-STEP)                                        -->
+    <!-- =================================================================== -->
+    <section id="cara-pakai" class="py-20 sm:py-24">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center">
+          <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">CARA PAKAI</p>
+          <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            Aktif dalam 4 langkah mudah.
+          </h2>
+          <p class="mt-4 text-base text-[#B8C9C0]">
+            Tidak butuh pengaturan rumit. Kurang dari 1 menit, komik favoritmu sudah berbunyi.
+          </p>
+        </div>
+
+        <div class="mt-14 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <div class="audico-card relative rounded-2xl p-6">
+            <span class="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#D7F858] text-lg font-extrabold text-[#133A27]">
+              01
+            </span>
+            <h3 class="mt-5 text-lg font-bold text-white">Download &amp; Instal AudiCo</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Unduh file APK resmi dari halaman ini dan instal di perangkat Android kamu.
+            </p>
+          </div>
+
+          <div class="audico-card relative rounded-2xl p-6">
+            <span class="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#D7F858] text-lg font-extrabold text-[#133A27]">
+              02
+            </span>
+            <h3 class="mt-5 text-lg font-bold text-white">Aktifkan Izin Screen Overlay</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Berikan izin tampil di atas aplikasi lain (<em class="text-white">Display over other apps</em>) dan izin tangkapan layar saat diminta.
+            </p>
+          </div>
+
+          <div class="audico-card relative rounded-2xl p-6">
+            <span class="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#D7F858] text-lg font-extrabold text-[#133A27]">
+              03
+            </span>
+            <h3 class="mt-5 text-lg font-bold text-white">Pilih Soundpack &amp; Mulai Sesi</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Masuk ke akunmu, pilih soundpack yang sesuai dengan genre komik, lalu tekan <strong class="text-white">Mulai</strong>.
+            </p>
+          </div>
+
+          <div class="audico-card relative rounded-2xl p-6">
+            <span class="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[#D7F858] text-lg font-extrabold text-[#133A27]">
+              04
+            </span>
+            <h3 class="mt-5 text-lg font-bold text-white">Buka Aplikasi Komik Favoritmu</h3>
+            <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+              Buka aplikasi atau web baca komikmu—audio otomatis menyesuaikan adegan, dengan kontrol penuh di panel notifikasi.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SOUNDPACK SHOWCASE                                                  -->
+    <!-- =================================================================== -->
+    <section id="soundpack" class="border-t border-[#D7F858]/10 bg-[#0D281B]/65 py-20 sm:py-24">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center">
+          <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">KOLEKSI SOUNDPACK</p>
+          <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            Gabungkan soundpack sesuai genre bacaanmu.
+          </h2>
+          <p class="mt-4 text-base text-[#B8C9C0]">
+            Mulai langsung dengan Soundpack <strong class="text-white">Original</strong> bawaan, lalu tambahkan pack tematik modular dari Marketplace di dalam aplikasi.
+          </p>
+        </div>
+
+        <div class="mt-14 grid gap-6 lg:grid-cols-3">
+          <!-- Pack 1: Original -->
+          <div class="audico-card flex flex-col justify-between rounded-2xl p-6">
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="rounded-full bg-[#D7F858] px-3 py-1 text-xs font-extrabold text-[#133A27]">BAWAAN • GRATIS</span>
+                <span class="text-xs font-semibold text-[#B8C9C0]">14 Audio</span>
+              </div>
+              <h3 class="mt-4 text-xl font-extrabold text-white">Original</h3>
+              <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+                Paket lengkap universal untuk segala genre: hujan, angin salju, malam, kota, hutan, mood tenang hingga tegang, serta efek pertarungan.
+              </p>
+            </div>
+            <div class="mt-5 flex flex-wrap gap-2 text-[11px] font-semibold">
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-[#D7F858]">Ambient Latar</span>
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-[#D7F858]">Ambient Mood</span>
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-[#D7F858]">Oneshot SFX</span>
+            </div>
+          </div>
+
+          <!-- Pack 2: Fantasy & Medieval -->
+          <div class="audico-card flex flex-col justify-between rounded-2xl p-6">
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="rounded-full border border-[#D7F858]/40 bg-[#D7F858]/10 px-3 py-1 text-xs font-bold text-[#D7F858]">MARKETPLACE</span>
+                <span class="text-xs font-semibold text-[#B8C9C0]">18 Audio</span>
+              </div>
+              <h3 class="mt-4 text-xl font-extrabold text-white">Fantasy &amp; Medieval</h3>
+              <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+                Atmosfer epik isekai &amp; kerajaan: kastil, dungeon, hutan magis, pasar pelabuhan, kuil kuno, wibawa kerajaan, serta ledakan sihir &amp; pedang berat.
+              </p>
+            </div>
+            <div class="mt-5 flex flex-wrap gap-2 text-[11px] font-semibold">
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-white">Fantasy</span>
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-white">Isekai</span>
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-white">Action-Adventure</span>
+            </div>
+          </div>
+
+          <!-- Pack 3: Romance & Slice of Life -->
+          <div class="audico-card flex flex-col justify-between rounded-2xl p-6">
+            <div>
+              <div class="flex items-center justify-between">
+                <span class="rounded-full border border-[#D7F858]/40 bg-[#D7F858]/10 px-3 py-1 text-xs font-bold text-[#D7F858]">MARKETPLACE</span>
+                <span class="text-xs font-semibold text-[#B8C9C0]">8 Audio</span>
+              </div>
+              <h3 class="mt-4 text-xl font-extrabold text-white">Romance &amp; Slice of Life</h3>
+              <p class="mt-2 text-sm leading-relaxed text-[#B8C9C0]">
+                Nuansa hangat kafe santai, angin sore jalanan, lorong sekolah, melankolis lembut, serta SFX lonceng pintu kafe &amp; detak berdebar halus.
+              </p>
+            </div>
+            <div class="mt-5 flex flex-wrap gap-2 text-[11px] font-semibold">
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-white">Romance</span>
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-white">School</span>
+              <span class="rounded-lg bg-white/10 px-2.5 py-1 text-white">Slice of Life</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- E. PERBANDINGAN USER BIASA (FREE) VS USER PRO                       -->
+    <!-- =================================================================== -->
+    <section id="perbandingan" class="py-20 sm:py-24">
+      <div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center">
+          <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">GRATIS VS PRO</p>
+          <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            Perbandingan User Biasa &amp; AudiCo Pro
+          </h2>
+          <p class="mt-4 text-base text-[#B8C9C0]">
+            Mulai gratis tanpa batas waktu, atau upgrade ke Pro untuk pengalaman membaca komik paling imersif.
+          </p>
+        </div>
+
+        <div class="mt-12 overflow-hidden rounded-2xl border border-[#D7F858]/20 bg-[#1A4731]/75 shadow-xl">
+          <div class="overflow-x-auto">
+            <table class="w-full min-w-[600px] border-collapse text-left text-sm">
+              <thead>
+                <tr class="border-b border-[#D7F858]/20 bg-[#0D281B]/90">
+                  <th class="px-6 py-4 font-bold text-white">Fitur</th>
+                  <th class="px-6 py-4 text-center font-bold text-[#B8C9C0]">User Biasa (Gratis)</th>
+                  <th class="px-6 py-4 text-center font-extrabold text-[#D7F858]">AudiCo Pro</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/10">
+                <tr class="hover:bg-white/[0.03]">
+                  <td class="px-6 py-4 font-medium text-white">Akses Soundpack Original Bawaan</td>
+                  <td class="px-6 py-4 text-center text-[#D7F858] font-bold">✓ Ya</td>
+                  <td class="px-6 py-4 text-center text-[#D7F858] font-bold">✓ Ya</td>
+                </tr>
+                <tr class="hover:bg-white/[0.03]">
+                  <td class="px-6 py-4 font-medium text-white">Deteksi Adegan AI Real-Time &amp; Kontrol Notifikasi</td>
+                  <td class="px-6 py-4 text-center text-[#D7F858] font-bold">✓ Ya</td>
+                  <td class="px-6 py-4 text-center text-[#D7F858] font-bold">✓ Ya</td>
+                </tr>
+                <tr class="hover:bg-white/[0.03]">
+                  <td class="px-6 py-4 font-medium text-white">Akses &amp; Unduh Soundpack Premium (Fantasy, Romance, dll.)</td>
+                  <td class="px-6 py-4 text-center text-[#B8C9C0]">Terbatas / Beli satuan</td>
+                  <td class="px-6 py-4 text-center font-bold text-[#D7F858]">Akses penuh / Benefit eksklusif Pro</td>
+                </tr>
+                <tr class="hover:bg-white/[0.03]">
+                  <td class="px-6 py-4 font-medium text-white">Kualitas Audio Bitrate Tinggi, 3D Spatial Audio &amp; Haptic</td>
+                  <td class="px-6 py-4 text-center text-[#B8C9C0]">Standar</td>
+                  <td class="px-6 py-4 text-center font-bold text-[#D7F858]">Kualitas Tertinggi + 3D &amp; Haptic</td>
+                </tr>
+                <tr class="hover:bg-white/[0.03]">
+                  <td class="px-6 py-4 font-medium text-white">Batas Durasi Sesi Harian</td>
+                  <td class="px-6 py-4 text-center text-[#B8C9C0]">Terbatas sesuai kuota harian</td>
+                  <td class="px-6 py-4 text-center font-bold text-[#D7F858]">Tanpa batas (Unlimited)</td>
+                </tr>
+                <tr class="hover:bg-white/[0.03]">
+                  <td class="px-6 py-4 font-medium text-white">Dukungan Pengembangan &amp; Akses Awal Soundpack Baru</td>
+                  <td class="px-6 py-4 text-center text-[#B8C9C0]">— Tidak</td>
+                  <td class="px-6 py-4 text-center font-bold text-[#D7F858]">✓ Ya</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- F. HARGA PRO & BENEFIT (PRICING)                                    -->
+    <!-- =================================================================== -->
+    <section id="harga" class="border-t border-[#D7F858]/10 bg-[#0D281B]/65 py-20 sm:py-24">
+      <div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
+        <div class="mx-auto max-w-2xl text-center">
+          <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">HARGA &amp; PAKET</p>
+          <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            Pilih paket yang pas untuk gaya bacamu.
+          </h2>
+        </div>
+
+        <div class="mt-14 grid gap-8 md:grid-cols-2">
+          <!-- Kartu 1: User Biasa -->
+          <div class="audico-card flex flex-col justify-between rounded-3xl p-8">
+            <div>
+              <h3 class="text-xl font-extrabold text-white">User Biasa</h3>
+              <p class="mt-2 text-sm text-[#B8C9C0]">
+                Cocok untuk mencoba pengalaman <em class="text-white">"Komikmu punya suara"</em> dengan soundpack Original bawaan dan deteksi adegan AI.
+              </p>
+              <div class="mt-6 flex items-baseline gap-2">
+                <span class="text-4xl font-extrabold text-white">Rp 0</span>
+                <span class="text-sm font-medium text-[#B8C9C0]">/ Gratis Selamanya</span>
+              </div>
+
+              <ul class="mt-7 space-y-3 text-sm text-[#B8C9C0]">
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 text-[#D7F858]">✓</span>
+                  <span>Soundpack Original lengkap (14 track ambient &amp; SFX)</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 text-[#D7F858]">✓</span>
+                  <span>Deteksi adegan AI real-time + kontrol notifikasi Android</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 text-[#D7F858]">✓</span>
+                  <span>Bisa membeli soundpack Marketplace secara satuan</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 text-[#D7F858]">✓</span>
+                  <span>Kuota sesi deteksi AI harian gratis</span>
+                </li>
+              </ul>
+            </div>
+
+            <a
+              href="#download"
+              class="btn-outline mt-8 inline-flex w-full items-center justify-center rounded-2xl px-6 py-3.5 text-sm font-bold"
+            >
+              Mulai Gratis Sekarang
+            </a>
+          </div>
+
+          <!-- Kartu 2: AudiCo Pro (Highlight Border Lime + Badge Rekomendasi) -->
+          <div class="relative flex flex-col justify-between rounded-3xl border-2 border-[#D7F858] bg-gradient-to-b from-[#1E5239] to-[#133A27] p-8 shadow-[0_0_45px_rgba(215,248,88,0.16)]">
+            <span class="absolute -top-3.5 right-6 rounded-full bg-[#D7F858] px-4 py-1 text-xs font-extrabold uppercase tracking-wider text-[#133A27] shadow">
+              Rekomendasi
+            </span>
+
+            <div>
+              <h3 class="text-xl font-extrabold text-white">AudiCo Pro</h3>
+              <p class="mt-2 text-sm text-[#B8C9C0]">
+                Pengalaman audio komik tanpa batas dengan kualitas tertinggi, getaran Haptic, dan 3D Spatial Audio.
+              </p>
+              <div class="mt-6 flex items-baseline gap-2">
+                <span class="text-4xl font-extrabold text-[#D7F858]" data-config="PRO_PRICE_TEXT">Rp 29.000</span>
+                <span class="text-sm font-medium text-[#B8C9C0]" data-config="PRO_PRICE_PERIOD">/ bulan</span>
+              </div>
+              <p class="mt-2 text-xs text-[#B8C9C0]" data-config="PRO_PRICE_NOTE">
+                Atau Rp 79.000 / Lifetime • Pembayaran via QRIS, VA Bank, E-Wallet, &amp; Gerai Retail
+              </p>
+
+              <ul class="mt-7 space-y-3 text-sm text-white">
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 font-bold text-[#D7F858]">✓</span>
+                  <span><strong>Sesi AI Tanpa Batas (Unlimited)</strong> setiap hari</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 font-bold text-[#D7F858]">✓</span>
+                  <span><strong>Haptic Feedback</strong> getaran fisik saat adegan aksi terdeteksi</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 font-bold text-[#D7F858]">✓</span>
+                  <span><strong>3D Spatial Audio</strong> &amp; kualitas bitrate tertinggi</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="mt-0.5 font-bold text-[#D7F858]">✓</span>
+                  <span>Akses awal soundpack baru &amp; dukungan prioritas</span>
+                </li>
+              </ul>
+            </div>
+
+            <a
+              href="#download"
+              class="btn-lime mt-8 inline-flex w-full items-center justify-center rounded-2xl px-6 py-3.5 text-sm shadow-md"
+            >
+              Upgrade ke Pro di Aplikasi
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- G. DOWNLOAD APLIKASI                                                -->
+    <!-- =================================================================== -->
+    <section id="download" class="py-20 sm:py-24">
+      <div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
+        <div class="relative overflow-hidden rounded-3xl border border-[#D7F858]/35 bg-gradient-to-br from-[#1A4731] via-[#133A27] to-[#0D281B] p-8 shadow-2xl sm:p-12">
+          <div class="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-[#D7F858]/10 blur-3xl"></div>
+
+          <div class="relative grid items-center gap-10 lg:grid-cols-12">
+            <div class="lg:col-span-7">
+              <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">DOWNLOAD UNTUK ANDROID</p>
+              <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                Pasang AudiCo di HP Android kamu sekarang.
+              </h2>
+              <p class="mt-4 text-sm leading-relaxed text-[#B8C9C0] sm:text-base">
+                File APK resmi langsung membawa Soundpack <strong class="text-white">Original</strong>, ringan dipasang, dan terhubung langsung ke server cloud AudiCo.
+              </p>
+
+              <!-- Detail Versi / Ukuran / Android -->
+              <div class="mt-6 flex flex-wrap gap-3 text-xs font-semibold">
+                <span class="rounded-xl border border-[#D7F858]/25 bg-[#0D281B]/70 px-3.5 py-2 text-white">
+                  Versi: <strong class="text-[#D7F858]" data-config="APP_VERSION">v1.0.0</strong>
+                </span>
+                <span class="rounded-xl border border-[#D7F858]/25 bg-[#0D281B]/70 px-3.5 py-2 text-white">
+                  Ukuran: <strong class="text-[#D7F858]" data-config="APK_FILE_SIZE">~85 MB</strong>
+                </span>
+                <span class="rounded-xl border border-[#D7F858]/25 bg-[#0D281B]/70 px-3.5 py-2 text-white">
+                  Kompatibilitas: <strong class="text-[#D7F858]" data-config="MIN_ANDROID">Android 8.0+</strong>
+                </span>
+              </div>
+
+              <div class="mt-7">
+                <a
+                  id="apk-download-btn"
+                  href="#"
+                  download
+                  class="btn-lime inline-flex items-center justify-center gap-3 rounded-2xl px-8 py-4 text-base shadow-lg"
+                >
+                  <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  <span>Download APK (Android)</span>
+                </a>
+              </div>
+            </div>
+
+            <!-- Panduan 3 Poin Instalasi APK -->
+            <div class="rounded-2xl border border-[#D7F858]/20 bg-[#0D281B]/75 p-6 lg:col-span-5">
+              <h3 class="text-sm font-bold uppercase tracking-wider text-[#D7F858]">
+                Panduan Instalasi APK (3 Langkah)
+              </h3>
+              <ol class="mt-4 space-y-3.5 text-sm text-[#B8C9C0]">
+                <li class="flex gap-3">
+                  <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#D7F858]/20 text-xs font-bold text-[#D7F858]">1</span>
+                  <span>Ketuk file <strong class="text-white">AudiCo APK</strong> yang selesai diunduh di panel notifikasi atau folder <em>Downloads</em>.</span>
+                </li>
+                <li class="flex gap-3">
+                  <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#D7F858]/20 text-xs font-bold text-[#D7F858]">2</span>
+                  <span>Jika muncul pop-up keamanan, pilih <strong class="text-white">Setelan → Izinkan dari sumber ini</strong> (<em>Install from Unknown Sources</em>).</span>
+                </li>
+                <li class="flex gap-3">
+                  <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#D7F858]/20 text-xs font-bold text-[#D7F858]">3</span>
+                  <span>Ketuk <strong class="text-white">Instal</strong>, buka AudiCo, masuk ke akunmu, dan aktifkan izin <em>Screen Overlay</em>.</span>
+                </li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- H. FAQ (INTERACTIVE ACCORDION)                                      -->
+    <!-- =================================================================== -->
+    <section id="faq" class="border-t border-[#D7F858]/10 bg-[#0D281B]/65 py-20 sm:py-24">
+      <div class="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
+        <div class="text-center">
+          <p class="text-xs font-bold uppercase tracking-widest text-[#D7F858]">PERTANYAAN UMUM</p>
+          <h2 class="mt-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+            Frequently Asked Questions
+          </h2>
+        </div>
+
+        <div class="mt-12 space-y-3.5" id="faq-list">
+          <!-- FAQ 1 -->
+          <div class="faq-item audico-card open rounded-2xl">
+            <button type="button" class="faq-trigger flex w-full items-center justify-between gap-4 px-6 py-5 text-left">
+              <span class="text-base font-bold text-white">Apakah AudiCo aman digunakan dan apakah layar komik saya direkam atau dikirim ke server?</span>
+              <svg class="faq-chevron h-5 w-5 shrink-0 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="faq-content px-6">
+              <p class="pb-5 text-sm leading-relaxed text-[#B8C9C0]">
+                Aman. AudiCo hanya mengambil cuplikan frame sementara di memori (RAM) untuk mendeteksi suasana adegan (seperti hujan, malam, atau aksi) lalu langsung membuangnya. Gambar layar komikmu <strong class="text-white">tidak pernah direkam, tidak disimpan ke disk, dan tidak pernah disimpan di database</strong>.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 2 -->
+          <div class="faq-item audico-card rounded-2xl">
+            <button type="button" class="faq-trigger flex w-full items-center justify-between gap-4 px-6 py-5 text-left">
+              <span class="text-base font-bold text-white">Aplikasi baca komik apa saja yang didukung AudiCo?</span>
+              <svg class="faq-chevron h-5 w-5 shrink-0 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="faq-content px-6">
+              <p class="pb-5 text-sm leading-relaxed text-[#B8C9C0]">
+                Hampir semua! Karena bekerja sebagai <strong class="text-white">screen overlay universal</strong>, AudiCo kompatibel dengan LINE Webtoon, Kakao Webtoon, Manga Plus, Mihon/Tachiyomi, pembaca PDF/CBZ, hingga situs komik di browser Chrome, Brave, maupun Edge.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 3 -->
+          <div class="faq-item audico-card rounded-2xl">
+            <button type="button" class="faq-trigger flex w-full items-center justify-between gap-4 px-6 py-5 text-left">
+              <span class="text-base font-bold text-white">Apakah setelah mengunduh soundpack, audio bisa diputar tanpa menghabiskan banyak kuota internet?</span>
+              <svg class="faq-chevron h-5 w-5 shrink-0 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="faq-content px-6">
+              <p class="pb-5 text-sm leading-relaxed text-[#B8C9C0]">
+                Ya! Soundpack Original sudah tersedia di aplikasi dan soundpack Marketplace yang kamu unduh disimpan langsung di penyimpanan lokal HP. Pemutaran audionya berjalan lokal tanpa *streaming* ulang, sehingga kuota hanya dipakai sangat ringan untuk deteksi adegan AI saja.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 4 -->
+          <div class="faq-item audico-card rounded-2xl">
+            <button type="button" class="faq-trigger flex w-full items-center justify-between gap-4 px-6 py-5 text-left">
+              <span class="text-base font-bold text-white">Bagaimana cara mengontrol atau mematikan audio saat sedang membaca?</span>
+              <svg class="faq-chevron h-5 w-5 shrink-0 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="faq-content px-6">
+              <p class="pb-5 text-sm leading-relaxed text-[#B8C9C0]">
+                Cukup tarik bilah notifikasi Android dari atas layar. Kamu bisa menekan tombol <strong class="text-white">Pause/Play</strong>, mengatur volume lewat Audio Mixer, atau menekan <strong class="text-white">Hentikan Scan</strong> untuk langsung mematikan seluruh suara tanpa keluar dari aplikasi komikmu.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 5 -->
+          <div class="faq-item audico-card rounded-2xl">
+            <button type="button" class="faq-trigger flex w-full items-center justify-between gap-4 px-6 py-5 text-left">
+              <span class="text-base font-bold text-white">Bagaimana cara upgrade ke AudiCo Pro dan metode pembayaran apa yang didukung?</span>
+              <svg class="faq-chevron h-5 w-5 shrink-0 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="faq-content px-6">
+              <p class="pb-5 text-sm leading-relaxed text-[#B8C9C0]">
+                Masuk ke aplikasi AudiCo → buka menu <strong class="text-white">Upgrade Pro</strong>. Seluruh pembayaran berjalan aman langsung di dalam aplikasi via Midtrans dengan pilihan <strong class="text-white">QRIS, Transfer Bank Virtual Account (BCA, BNI, BRI, Mandiri, Permata), E-Wallet (GoPay, ShopeePay, DANA, OVO), serta Gerai Retail (Indomaret &amp; Alfamart)</strong>.
+              </p>
+            </div>
+          </div>
+
+          <!-- FAQ 6 -->
+          <div class="faq-item audico-card rounded-2xl">
+            <button type="button" class="faq-trigger flex w-full items-center justify-between gap-4 px-6 py-5 text-left">
+              <span class="text-base font-bold text-white">Mengapa muncul peringatan saat menginstal file APK di Android?</span>
+              <svg class="faq-chevron h-5 w-5 shrink-0 text-[#D7F858]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            </button>
+            <div class="faq-content px-6">
+              <p class="pb-5 text-sm leading-relaxed text-[#B8C9C0]">
+                Itu adalah peringatan standar sistem Android untuk setiap aplikasi yang dipasang langsung melalui file APK di luar Google Play Store. Selama kamu mengunduh dari situs resmi AudiCo ini, cukup izinkan <em class="text-white">Install from Unknown Sources</em> untuk browsermu lalu lanjutkan instalasi.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- I. FOOTER                                                             -->
+  <!-- ===================================================================== -->
+  <footer class="border-t border-[#D7F858]/15 bg-[#0D281B] py-12">
+    <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+      <div class="grid gap-8 md:grid-cols-12 md:items-center">
+        <div class="md:col-span-5">
+          <a href="#" class="inline-flex items-center gap-3">
+            <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-white">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="2.5" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+                <rect x="6.6" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+                <rect x="10.7" y="3" width="2.6" height="18" rx="1.3" fill="#133A27" />
+                <rect x="14.8" y="6" width="2.6" height="12" rx="1.3" fill="#133A27" />
+                <rect x="18.9" y="9" width="2.6" height="6" rx="1.3" fill="#133A27" />
+              </svg>
+            </span>
+            <div>
+              <span class="block text-lg font-extrabold text-white">AudiCo</span>
+              <span class="block text-xs font-medium text-[#D7F858]">Audio Imersif untuk Komik</span>
+            </div>
+          </a>
+        </div>
+
+        <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm text-[#B8C9C0] md:col-span-4">
+          <a href="#fitur" class="hover:text-[#D7F858]">Fitur</a>
+          <a href="#cara-pakai" class="hover:text-[#D7F858]">Cara Pakai</a>
+          <a href="#soundpack" class="hover:text-[#D7F858]">Soundpack</a>
+          <a href="#perbandingan" class="hover:text-[#D7F858]">Gratis vs Pro</a>
+          <a href="#faq" class="hover:text-[#D7F858]">FAQ</a>
+        </div>
+
+        <div class="flex flex-col gap-2 text-sm text-[#B8C9C0] md:col-span-3 md:items-end">
+          <a id="contact-email-link" href="mailto:support@audico.app" class="font-semibold text-white hover:text-[#D7F858]">
+            support@audico.app
+          </a>
+          <div class="flex items-center gap-4 text-xs">
+            <button type="button" data-modal="privacy" class="underline decoration-[#D7F858]/40 underline-offset-4 hover:text-[#D7F858]">
+              Kebijakan Privasi
+            </button>
+            <button type="button" data-modal="terms" class="underline decoration-[#D7F858]/40 underline-offset-4 hover:text-[#D7F858]">
+              Syarat &amp; Ketentuan
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-8 border-t border-white/10 pt-6 text-center text-xs text-[#B8C9C0]/80">
+        &copy; <span id="footer-year">2026</span> AudiCo. Seluruh hak cipta dilindungi.
+      </div>
+    </div>
+  </footer>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL POPUP: KEBIJAKAN PRIVASI & SYARAT KETENTUAN                     -->
+  <!-- ===================================================================== -->
+  <div id="legal-modal" class="modal-overlay fixed inset-0 z-50 hidden items-center justify-center p-4">
+    <div class="relative w-full max-w-lg rounded-3xl border border-[#D7F858]/30 bg-[#133A27] p-6 shadow-2xl sm:p-8">
+      <div class="flex items-start justify-between gap-4">
+        <h3 id="legal-modal-title" class="text-xl font-extrabold text-white">Kebijakan Privasi</h3>
+        <button
+          id="legal-modal-close"
+          type="button"
+          aria-label="Tutup"
+          class="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20"
+        >
+          ✕
+        </button>
+      </div>
+      <div id="legal-modal-body" class="mt-4 max-h-[60vh] space-y-3 overflow-y-auto pr-1 text-sm leading-relaxed text-[#B8C9C0]"></div>
+      <div class="mt-6 flex justify-end">
+        <button id="legal-modal-ok" type="button" class="btn-lime rounded-xl px-5 py-2.5 text-sm">
+          Mengerti
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

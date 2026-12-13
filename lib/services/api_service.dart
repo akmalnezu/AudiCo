@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/sound_pack.dart';
+
 // ---------------------------------------------------------------------------
 // Exceptions
 // ---------------------------------------------------------------------------
@@ -28,23 +30,37 @@ class ApiUser {
     required this.email,
     required this.createdAt,
     this.isEmailVerified = true,
+    this.isGoogleLinked = false,
+    this.hasPassword = false,
     this.authProvider = 'email',
     this.avatarUrl,
   });
   final String id, name, email, authProvider;
   final bool isEmailVerified;
+  final bool isGoogleLinked;
+  final bool hasPassword;
   final String? avatarUrl;
   final DateTime createdAt;
 
-  factory ApiUser.fromJson(Map<String, dynamic> json) => ApiUser(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    email: json['email'] as String,
-    isEmailVerified: json['is_email_verified'] as bool? ?? true,
-    authProvider: json['auth_provider'] as String? ?? 'email',
-    avatarUrl: json['avatar_url'] as String?,
-    createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
-  );
+  String get userId => id;
+
+  factory ApiUser.fromJson(Map<String, dynamic> json) {
+    final provider = json['auth_provider'] as String? ?? 'email';
+    final rawId = (json['user_id'] ?? json['id']) as String;
+    return ApiUser(
+      id: rawId,
+      name: json['name'] as String,
+      email: json['email'] as String,
+      isEmailVerified: json['is_email_verified'] as bool? ?? true,
+      isGoogleLinked:
+          json['is_google_linked'] as bool? ?? provider.contains('google'),
+      hasPassword:
+          json['has_password'] as bool? ?? provider.contains('email'),
+      authProvider: provider,
+      avatarUrl: json['avatar_url'] as String?,
+      createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
+    );
+  }
 }
 
 class ApiRegisterOtpResult {
@@ -482,12 +498,8 @@ class ApiService {
 
   /// Ambil konfigurasi autentikasi publik dari backend (mis. GOOGLE_CLIENT_ID).
   Future<String> getGoogleClientId() async {
-    try {
-      final data = await _request('GET', '/api/auth/config') as Map<String, dynamic>;
-      return (data['google_client_id'] as String? ?? '').trim();
-    } catch (_) {
-      return '';
-    }
+    final data = await _request('GET', '/api/auth/config') as Map<String, dynamic>;
+    return (data['google_client_id'] as String? ?? '').trim();
   }
 
   /// Login / daftar instan menggunakan Google ID Token (Android) atau Access Token (Web).
@@ -523,22 +535,86 @@ class ApiService {
     return ApiUser.fromJson(data);
   }
 
-  /// Update nama dan email.
+  /// Update nama tampilan pengguna (email tidak diubah di endpoint ini).
+  Future<ApiUser> updateDisplayName({required String name}) async {
+    final data = await _request('PUT', '/api/auth/profile', {'name': name})
+        as Map<String, dynamic>;
+    return ApiUser.fromJson(data);
+  }
+
+  /// Kompatibilitas lama untuk update nama.
   Future<ApiUser> updateProfile({required String name, required String email}) async {
     final data = await _request('PUT', '/api/auth/profile', {'name': name, 'email': email})
         as Map<String, dynamic>;
     return ApiUser.fromJson(data);
   }
 
+  /// Minta OTP ke alamat email baru (khusus akun belum tertaut Google).
+  Future<ApiRegisterOtpResult> requestEmailChange({required String newEmail}) async {
+    final data = await _request('POST', '/api/auth/email-change/request', {
+      'new_email': newEmail,
+    }) as Map<String, dynamic>;
+    return ApiRegisterOtpResult.fromJson(data);
+  }
+
+  /// Konfirmasi OTP email baru dan perbarui email pada user_id yang sama.
+  Future<ApiUser> confirmEmailChange({
+    required String newEmail,
+    required String otp,
+  }) async {
+    final data = await _request('POST', '/api/auth/email-change/confirm', {
+      'email': newEmail,
+      'otp': otp,
+    }) as Map<String, dynamic>;
+    return ApiUser.fromJson(data);
+  }
+
+  /// Buat kata sandi pertama kali untuk akun murni Google (tanpa sandi lama).
+  Future<ApiUser> setPassword({
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    final data = await _request('POST', '/api/auth/password/set', {
+      'new_password': newPassword,
+      'confirm_password': confirmPassword,
+    }) as Map<String, dynamic>;
+    return ApiUser.fromJson(data);
+  }
+
   /// Ubah password. Membutuhkan password lama yang benar.
-  Future<void> changePassword({
+  Future<ApiUser?> changePassword({
     required String oldPassword,
     required String newPassword,
   }) async {
-    await _request('PUT', '/api/auth/password', {
+    final data = await _request('PUT', '/api/auth/password', {
       'old_password': oldPassword,
       'new_password': newPassword,
     });
+    if (data is Map<String, dynamic> && data['user'] is Map<String, dynamic>) {
+      return ApiUser.fromJson(data['user'] as Map<String, dynamic>);
+    }
+    return null;
+  }
+
+  /// Minta kode OTP ke email aktif untuk Reset Kata Sandi.
+  Future<ApiRegisterOtpResult> requestPasswordResetOtp() async {
+    final data = await _request('POST', '/api/auth/password/reset/request')
+        as Map<String, dynamic>;
+    return ApiRegisterOtpResult.fromJson(data);
+  }
+
+  /// Konfirmasi kode OTP email + simpan kata sandi baru (Reset Kata Sandi).
+  Future<ApiUser> confirmPasswordReset({
+    required String otp,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    final data = await _request('POST', '/api/auth/password/reset/confirm', {
+      'otp': otp,
+      'new_password': newPassword,
+      'confirm_password': confirmPassword,
+    }) as Map<String, dynamic>;
+    return ApiUser.fromJson(data);
   }
 
   /// Logout — menghapus token lokal dan memberi tahu server.
@@ -584,6 +660,15 @@ class ApiService {
   // -------------------------------------------------------------------------
   // Sound Packs
   // -------------------------------------------------------------------------
+
+  /// Ambil manifest lengkap seluruh soundpack dinamis (Origin + Marketplace + Pack baru Admin Panel).
+  Future<List<SoundPack>> getSoundpackManifests() async {
+    final data = await _request('GET', '/api/scanner/soundpacks') as List<dynamic>;
+    return data
+        .whereType<Map<String, dynamic>>()
+        .map(SoundPack.fromManifestJson)
+        .toList();
+  }
 
   /// Katalog Sound Pack di Marketplace. Opsional filter berdasarkan query [q].
   Future<List<ApiSoundPack>> getSoundPacks({String? q}) async {

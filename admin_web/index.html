@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AudiCo Admin Panel</title>
+  <link rel="stylesheet" href="./admin.css" />
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="login-view" class="login-wrapper">
+    <div class="login-card">
+      <div class="brand-row">
+        <div class="brand-badge">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div>
+          <h1>AudiCo</h1>
+          <p class="subtitle">Administrator Panel</p>
+        </div>
+      </div>
+
+      <form id="login-form">
+        <label>Email Administrator</label>
+        <input type="email" id="login-email" placeholder="admin@audico.app" required />
+
+        <label>Kata Sandi</label>
+        <input type="password" id="login-password" placeholder="••••••••" required />
+
+        <label>API Base URL (Cloudflare Workers / AUDICO_API_URL)</label>
+        <input type="text" id="login-api-url" placeholder="https://audico-api.subdomain.workers.dev" required />
+
+        <div id="login-error" class="alert-error hidden"></div>
+        <button type="submit" class="btn-primary full" id="login-btn">Masuk ke Admin Panel</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN ADMIN DASHBOARD -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-row light">
+        <div class="brand-badge light">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div>
+          <h2>AudiCo</h2>
+          <small>Admin Console</small>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="dashboard">Dashboard</button>
+        <button class="nav-item" data-tab="soundpacks">Soundpack &amp; AI</button>
+        <button class="nav-item" data-tab="users">Akun, PRO &amp; Akses</button>
+        <button class="nav-item" data-tab="logs">Log Aktivitas</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="admin-identity" class="admin-id"></div>
+        <button id="logout-btn" class="btn-outline-light full">Keluar</button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-panel">
+        <div class="page-head">
+          <div>
+            <h1>Dashboard Admin</h1>
+            <p>Ringkasan status pengguna, langganan PRO, soundpack, dan audit aktivitas.</p>
+          </div>
+          <button class="btn-secondary" onclick="loadDashboard()">Muat Ulang</button>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card"><small>Total Akun</small><strong id="stat-users">-</strong></div>
+          <div class="stat-card"><small>User PRO Aktif</small><strong id="stat-pro">-</strong></div>
+          <div class="stat-card"><small>Total Soundpack</small><strong id="stat-packs">-</strong></div>
+          <div class="stat-card"><small>Track / Scene Classes</small><strong id="stat-tracks">-</strong></div>
+        </div>
+
+        <div class="card">
+          <h3>Aktivitas Terbaru</h3>
+          <div id="dashboard-logs" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SOUNDPACK & AI -->
+      <section id="tab-soundpacks" class="tab-panel hidden">
+        <div class="page-head">
+          <div>
+            <h1>Soundpack &amp; Konfigurasi AI Deteksi Panel</h1>
+            <p>Kelola Soundpack Original, Premium, atau tambah pack baru lengkap dengan 3 kategori audio tanpa update aplikasi.</p>
+          </div>
+          <button class="btn-primary" onclick="openPackModal()">+ Tambah Soundpack</button>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Daftar Soundpack</h3>
+            <div id="pack-list" class="pack-list"></div>
+          </div>
+
+          <div class="card" id="pack-detail-card">
+            <div class="empty-state">Pilih salah satu soundpack di sebelah kiri untuk mengelola audio (Ambient Latar, Ambient Mood, Oneshot SFX) dan pemetaan AI.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: USERS & PRO -->
+      <section id="tab-users" class="tab-panel hidden">
+        <div class="page-head">
+          <div>
+            <h1>Manajemen Akun, Status PRO &amp; Soundpack</h1>
+            <p>Cari berdasarkan UID (7 digit), email, atau nama untuk kelola PRO, berikan soundpack manual, atau hapus akun.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <input type="text" id="user-search" placeholder="Cari UID 7 digit (mis. 5583722) atau email..." />
+            <button class="btn-primary" onclick="loadUsers()">Cari</button>
+          </div>
+          <div id="users-list" class="users-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: LOGS -->
+      <section id="tab-logs" class="tab-panel hidden">
+        <div class="page-head">
+          <div>
+            <h1>Log Aktivitas User &amp; Admin</h1>
+            <p>Riwayat login, verifikasi, dan seluruh tindakan administratif pada sistem AudiCo.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <select id="log-actor-filter">
+              <option value="">Semua Aktor</option>
+              <option value="admin">Admin</option>
+              <option value="user">User</option>
+            </select>
+            <input type="text" id="log-uid-filter" placeholder="Filter UID (7 digit)" />
+            <input type="text" id="log-action-filter" placeholder="Filter aksi (mis. pro.grant)" />
+            <button class="btn-primary" onclick="loadLogs()">Terapkan</button>
+          </div>
+          <div id="logs-table" class="table-wrap"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: CREATE / EDIT SOUNDPACK -->
+  <div id="pack-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3 id="pack-modal-title">Tambah Soundpack</h3>
+      <form id="pack-form">
+        <input type="hidden" id="pack-id" />
+        <label>Nama Pack</label>
+        <input type="text" id="pack-title" required placeholder="mis. Cyberpunk Neon" />
+
+        <label>Deskripsi</label>
+        <textarea id="pack-desc" rows="3" placeholder="Jelaskan atmosfer dan nuansa soundpack..."></textarea>
+
+        <label>Genre (pisah koma)</label>
+        <input type="text" id="pack-genres" placeholder="Sci-Fi, Cyberpunk, Action" />
+
+        <label>Harga Pack (Rp)</label>
+        <input type="number" id="pack-price" min="0" step="1000" value="25000" required />
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeModal('pack-modal')">Batal</button>
+          <button type="submit" class="btn-primary">Simpan Soundpack</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: GRANT PRO -->
+  <div id="pro-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3>Aktifkan / Perbarui Fitur PRO</h3>
+      <p id="pro-modal-user" class="muted"></p>
+      <form id="pro-form">
+        <input type="hidden" id="pro-user-id" />
+        <label>Durasi Hari (opsional jika tanggal diisi)</label>
+        <input type="number" id="pro-days" min="1" max="3650" value="30" />
+
+        <label>Atau Pilih Tanggal Berakhir Spesifik</label>
+        <input type="datetime-local" id="pro-ends-at" />
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeModal('pro-modal')">Batal</button>
+          <button type="submit" class="btn-primary">Aktifkan PRO</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: GRANT SOUNDPACK -->
+  <div id="grant-pack-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3>Berikan Soundpack ke User</h3>
+      <p id="grant-pack-user" class="muted"></p>
+      <form id="grant-pack-form">
+        <input type="hidden" id="grant-pack-user-id" />
+        <label>Pilih Soundpack Premium</label>
+        <select id="grant-pack-select" required></select>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeModal('grant-pack-modal')">Batal</button>
+          <button type="submit" class="btn-primary">Berikan Akses</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./config.js"></script>
+  <script src="./admin.js"></script>
+</body>
+</html>

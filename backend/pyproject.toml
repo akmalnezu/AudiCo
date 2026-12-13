@@ -1,0 +1,22 @@
+[project]
+name = "audico-backend"
+version = "1.0.0"
+description = "AudiCo FastAPI Backend for Cloudflare Python Workers"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.115.6",
+    "sqlalchemy==2.0.36",
+    "pymysql==1.1.1",
+    "httpx==0.28.1",
+    "pydantic-settings==2.7.1",
+    "email-validator==2.2.0",
+    "python-multipart==0.0.20",
+    "python-dotenv==1.0.1",
+]
+
+[dependency-groups]
+dev = [
+    "workers-py",
+    "workers-runtime-sdk",
+    "uvicorn[standard]==0.34.0",
+]

@@ -18,6 +18,8 @@ class PackArt extends StatelessWidget {
   Widget build(BuildContext context) {
     final totalTracks =
         pack.ambientSettings.length + pack.ambientMoods.length + pack.sfxSlots.length;
+    final coverUrl = (pack.coverImageUrl ?? '').trim();
+    final hasCover = coverUrl.startsWith('http://') || coverUrl.startsWith('https://');
     return Container(
       width: double.infinity,
       height: height,
@@ -33,31 +35,60 @@ class PackArt extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          Positioned(
-            right: -34,
-            top: -46,
-            child: Container(
-              width: 170,
-              height: 170,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white12, width: 22),
+          if (hasCover) ...[
+            Positioned.fill(
+              child: Image.network(
+                coverUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Icon(
+                  pack.icon,
+                  size: height * .38,
+                  color: Colors.white.withValues(alpha: .85),
+                ),
               ),
             ),
-          ),
-          Positioned(
-            left: -28,
-            bottom: -52,
-            child: Container(
-              width: 120,
-              height: 120,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white.withValues(alpha: .06),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: .36),
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: .28),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-          Icon(pack.icon, size: height * .38, color: Colors.white.withValues(alpha: .85)),
+          ] else ...[
+            Positioned(
+              right: -34,
+              top: -46,
+              child: Container(
+                width: 170,
+                height: 170,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white12, width: 22),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -28,
+              bottom: -52,
+              child: Container(
+                width: 120,
+                height: 120,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: .06),
+                ),
+              ),
+            ),
+            Icon(pack.icon, size: height * .38, color: Colors.white.withValues(alpha: .85)),
+          ],
           Positioned(
             top: 12,
             left: 14,
@@ -117,17 +148,36 @@ class PackArt extends StatelessWidget {
 }
 
 class ShopScreen extends StatefulWidget {
-  const ShopScreen({super.key, required this.onOpen});
+  const ShopScreen({
+    super.key,
+    required this.onOpen,
+    this.packs,
+    this.ownedTitles = const {},
+    this.installedPackIds = const {'origin'},
+    this.onRefresh,
+  });
   final ValueChanged<SoundPack> onOpen;
+  final List<SoundPack>? packs;
+  final Set<String> ownedTitles;
+  final Set<String> installedPackIds;
+  final Future<void> Function()? onRefresh;
   @override
   State<ShopScreen> createState() => _ShopScreenState();
 }
 
 class _ShopScreenState extends State<ShopScreen> {
   String category = 'Semua', query = '';
+  bool _refreshing = false;
+
   @override
   Widget build(BuildContext context) {
-    final packs = SoundPack.catalog
+    final catalog = (widget.packs ?? SoundPack.catalog)
+        .where((p) => !p.isOrigin)
+        .toList();
+    final categories = <String>{'Semua', ...catalog.map((p) => p.category)};
+    if (!categories.contains(category)) category = 'Semua';
+
+    final packs = catalog
         .where(
           (p) =>
               (category == 'Semua' || p.category == category) &&
@@ -136,9 +186,34 @@ class _ShopScreenState extends State<ShopScreen> {
         .toList();
     return PageBody(
       children: [
-        const Heading(
-          'Marketplace',
-          subtitle: 'Tambahkan atmosfer tema baru untuk komik favoritmu.',
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Expanded(
+              child: Heading(
+                'Marketplace',
+                subtitle: 'Tambahkan atmosfer tema baru untuk komik favoritmu.',
+              ),
+            ),
+            if (widget.onRefresh != null)
+              IconButton(
+                tooltip: 'Muat ulang katalog terbaru',
+                onPressed: _refreshing
+                    ? null
+                    : () async {
+                        setState(() => _refreshing = true);
+                        await widget.onRefresh!();
+                        if (mounted) setState(() => _refreshing = false);
+                      },
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+              ),
+          ],
         ),
         const SizedBox(height: 20),
         TextField(
@@ -153,7 +228,7 @@ class _ShopScreenState extends State<ShopScreen> {
           spacing: 8,
           runSpacing: 6,
           children: [
-            for (final c in ['Semua', 'Fantasy', 'Romance'])
+            for (final c in categories)
               ChoiceChip(
                 label: Text(c),
                 selected: c == category,
@@ -300,10 +375,18 @@ class DetailScreen extends StatefulWidget {
     required this.pack,
     required this.onBuy,
     required this.owned,
+    this.installed = false,
+    this.apiBaseUrl,
+    this.onDownload,
+    this.onDeleteInstalled,
   });
   final SoundPack pack;
   final VoidCallback onBuy;
   final bool owned;
+  final bool installed;
+  final String? apiBaseUrl;
+  final Future<void> Function(SoundPack pack, void Function(double) onProgress)? onDownload;
+  final Future<void> Function(SoundPack pack)? onDeleteInstalled;
 
   @override
   State<DetailScreen> createState() => _DetailScreenState();
@@ -314,6 +397,9 @@ class _DetailScreenState extends State<DetailScreen> {
   SoundSlot? _selectedSlot;
   bool _playing = false;
   bool _busy = false;
+  late bool _installed = widget.installed;
+  double? _downloadProgress;
+  String? _downloadError;
 
   @override
   void initState() {
@@ -342,9 +428,18 @@ class _DetailScreenState extends State<DetailScreen> {
     SoundSlotKind.sfx => 'One-Shot SFX',
   };
 
+  String _resolvePreviewPath(SoundSlot slot) {
+    final cleaned = slot.assetPath.trim().replaceFirst(RegExp(r'^/+'), '');
+    if (cleaned.startsWith('uploads/') && widget.apiBaseUrl != null && widget.apiBaseUrl!.isNotEmpty) {
+      return '${widget.apiBaseUrl}/$cleaned';
+    }
+    return slot.assetPath;
+  }
+
   Future<void> _playOrToggleSlot(SoundSlot slot) async {
     if (_busy) return;
     final isSameAndPlaying = _playing && _selectedSlot?.trackName == slot.trackName;
+    final playable = _resolvePreviewPath(slot);
 
     setState(() {
       _busy = true;
@@ -361,13 +456,13 @@ class _DetailScreenState extends State<DetailScreen> {
         if (mounted) setState(() => _playing = true);
         await _audio!.playSfxTracks(
           [slot.trackName],
-          assetPaths: [slot.assetPath],
+          assetPaths: [playable],
         );
         if (mounted) setState(() => _playing = false);
       } else {
         await _audio!.crossfadeToTrack(
           slot.trackName,
-          assetPath: slot.assetPath,
+          assetPath: playable,
           fadeDurationMs: 250,
           force: true,
         );
@@ -675,18 +770,99 @@ class _DetailScreenState extends State<DetailScreen> {
           ],
 
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: widget.owned ? null : widget.onBuy,
-              icon: Icon(
-                widget.owned ? Icons.check_circle_outline : Icons.shopping_bag_outlined,
+          if (!widget.owned)
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: widget.onBuy,
+                icon: const Icon(Icons.shopping_bag_outlined),
+                label: Text('Beli Sound Pack • ${pack.price}'),
               ),
-              label: Text(
-                widget.owned ? 'Sudah dimiliki' : 'Beli Sound Pack • ${pack.price}',
+            )
+          else if (_downloadProgress != null) ...[
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Mengunduh soundpack ke perangkat...',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Text(
+                  '${(_downloadProgress! * 100).round()}%',
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.green),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(value: _downloadProgress, minHeight: 8),
+            ),
+          ] else if (!_installed && widget.onDownload != null) ...[
+            if (_downloadError != null) ...[
+              Text(_downloadError!, style: TextStyle(color: Colors.red.shade700, fontSize: 12)),
+              const SizedBox(height: 8),
+            ],
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () async {
+                  setState(() {
+                    _downloadError = null;
+                    _downloadProgress = 0.05;
+                  });
+                  try {
+                    await widget.onDownload!(pack, (p) {
+                      if (mounted) setState(() => _downloadProgress = p);
+                    });
+                    if (mounted) {
+                      setState(() {
+                        _downloadProgress = null;
+                        _installed = true;
+                      });
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() {
+                        _downloadProgress = null;
+                        _downloadError = e.toString().replaceAll('Exception: ', '');
+                      });
+                    }
+                  }
+                },
+                icon: const Icon(Icons.download_rounded),
+                label: Text(_downloadError != null ? 'Coba Unduh Ulang' : 'Unduh Soundpack'),
               ),
             ),
-          ),
+          ] else ...[
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: null,
+                icon: const Icon(Icons.check_circle_outline),
+                label: const Text('Terinstal di Perangkat'),
+              ),
+            ),
+            if (!pack.isOrigin && widget.onDeleteInstalled != null) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red.shade700,
+                    side: BorderSide(color: Colors.red.shade200),
+                  ),
+                  onPressed: () async {
+                    await widget.onDeleteInstalled!(pack);
+                    if (mounted) setState(() => _installed = false);
+                  },
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Hapus dari Perangkat'),
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -1720,6 +1896,171 @@ class TransactionsScreen extends StatefulWidget {
 
 class _TransactionsScreenState extends State<TransactionsScreen> {
   String filter = 'Semua';
+
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ];
+
+  String _formatDateTime(DateTime dt) {
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '${local.day} ${_months[local.month - 1]} ${local.year}, $hh:$mm';
+  }
+
+  String _formatMethod(DemoOrder o) {
+    final raw = (o.channel?.isNotEmpty == true ? o.channel! : o.method).trim();
+    if (raw.isEmpty) return 'Pembayaran Digital';
+    return raw.replaceAll('_', ' ').toUpperCase();
+  }
+
+  Widget _detailRow(String label, String value, {Widget? trailing}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 126,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12.5, color: AppTheme.muted),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: 6),
+          trailing,
+        ],
+      ],
+    ),
+  );
+
+  void _showOrderDetail(BuildContext context, DemoOrder o) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Detail Pembelian',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: o.paid ? const Color(0xFFE6F4EA) : const Color(0xFFFFF4E5),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    o.paid ? 'Berhasil' : 'Pending',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: o.paid ? const Color(0xFF1E7E34) : const Color(0xFFB26A00),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Panel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    o.subscription ? 'LANGGANAN PRO' : 'SOUND PACK',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.6,
+                      color: AppTheme.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    o.title,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    rupiah(o.amount),
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.green,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            _detailRow(
+              'ID Transaksi',
+              o.id,
+              trailing: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: o.id));
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('ID Transaksi berhasil disalin.'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                },
+                child: const Padding(
+                  padding: EdgeInsets.all(2),
+                  child: Icon(Icons.copy_rounded, size: 16, color: AppTheme.green),
+                ),
+              ),
+            ),
+            const Divider(height: 4),
+            _detailRow('Status', o.paid ? 'Pembayaran Berhasil' : 'Menunggu Pembayaran'),
+            const Divider(height: 4),
+            _detailRow('Metode', _formatMethod(o)),
+            const Divider(height: 4),
+            _detailRow('Waktu Transaksi', _formatDateTime(o.created)),
+            if (o.paidAt != null) ...[
+              const Divider(height: 4),
+              _detailRow('Waktu Lunas', _formatDateTime(o.paidAt!)),
+            ],
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: FilledButton(
+                style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Tutup'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final orders = widget.orders
@@ -1732,13 +2073,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       children: [
         const Heading(
           'Riwayat',
-          subtitle: 'Pembelian sound pack dan langganan.',
+          subtitle: 'Ketuk salah satu transaksi untuk melihat detail pembelian.',
         ),
-        const SizedBox(height: 20),
-        const Notice(
-          'Riwayat transaksi tersimpan di database akun Anda.',
-        ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         Wrap(
           spacing: 8,
           children: [
@@ -1750,7 +2087,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         if (orders.isEmpty)
           const Panel(
             child: Column(
@@ -1770,29 +2107,91 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             ),
           ),
         for (final o in orders) ...[
-          Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  o.title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+          InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: () => _showOrderDetail(context, o),
+            child: Panel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          o.title,
+                          style: const TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: o.paid ? const Color(0xFFE6F4EA) : const Color(0xFFFFF4E5),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          o.paid ? 'Berhasil' : 'Pending',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: o.paid ? const Color(0xFF1E7E34) : const Color(0xFFB26A00),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${o.created.day}/${o.created.month}/${o.created.year} • ${o.id}',
-                  style: const TextStyle(fontSize: 11, color: AppTheme.muted),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  rupiah(o.amount),
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text('${o.paid ? 'Berhasil' : 'Pending'} • ${o.method}'),
-              ],
+                  const SizedBox(height: 6),
+                  Text(
+                    '${_formatDateTime(o.created)} • ${o.id}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              rupiah(o.amount),
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.green,
+                              ),
+                            ),
+                            Text(
+                              _formatMethod(o),
+                              style: const TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Detail',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.green,
+                            ),
+                          ),
+                          SizedBox(width: 2),
+                          Icon(Icons.chevron_right, size: 18, color: AppTheme.green),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 12),

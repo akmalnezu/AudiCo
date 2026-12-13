@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'onboarding.dart';
+import 'profile_screen.dart';
+import 'account_detail_screen.dart';
 import 'shop_flow.dart';
 import 'account_flow.dart';
 import 'soundpack_settings_screen.dart';
@@ -13,6 +15,7 @@ import '../services/api_service.dart';
 import '../services/audio_service.dart';
 import '../services/google_auth_service.dart';
 import '../services/screen_scanner_service.dart';
+import '../services/soundpack_storage.dart';
 import '../services/panel_picker.dart';
 import '../services/token_storage.dart';
 
@@ -29,15 +32,28 @@ class _AudiCoShellState extends State<AudiCoShell> {
 
   bool entered = false;
   bool restoringSession = true;
+  final ValueNotifier<ApiUser?> _userNotifier = ValueNotifier<ApiUser?>(null);
   String name = '', email = '';
   int tab = 0;
 
+  void _setUser(ApiUser? user) {
+    _userNotifier.value = user;
+    name = user?.name ?? '';
+    email = user?.email ?? '';
+  }
+
   final orders = <DemoOrder>[];
   final owned = <String>{};
+  List<SoundPack> allPacks = List<SoundPack>.of(SoundPack.allPacks);
+  Set<String> installedPackIds = <String>{'origin'};
   final activePackIds = <String>{'origin'};
   final _manuallyDisabledPackIds = <String>{};
+  final Map<String, double> downloadProgress = {};
+  final Map<String, String> downloadErrors = {};
   bool pro = false;
   DateTime? proEndsAt;
+  bool hapticEnabled = true;
+  bool spatialAudioEnabled = true;
 
   // Status server & kuota AI nyata dari backend
   bool serverOnline = true;
@@ -69,8 +85,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
         final user = await api.getMe();
         if (!mounted) return;
         setState(() {
-          name = user.name;
-          email = user.email;
+          _setUser(user);
           entered = true;
         });
         await syncUserData();
@@ -87,6 +102,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
   @override
   void dispose() {
     _frameSub?.cancel();
+    _userNotifier.dispose();
     screenScanner.stopScreenScan();
     audio.dispose();
     super.dispose();
@@ -114,8 +130,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
     }
     if (!mounted) return;
     setState(() {
-      name = user.name;
-      email = user.email;
+      _setUser(user);
       entered = true;
     });
     await syncUserData();
@@ -160,21 +175,99 @@ class _AudiCoShellState extends State<AudiCoShell> {
     );
   }
 
+  Future<void> _refreshSoundpackCatalog() async {
+    try {
+      final fetched = await api.getSoundpackManifests();
+      if (fetched.isNotEmpty && mounted) {
+        setState(() => allPacks = fetched);
+      }
+    } catch (e) {
+      debugPrint('AudiCo _refreshSoundpackCatalog error: $e');
+    }
+  }
+
+  Future<void> _downloadPack(
+    SoundPack pack, {
+    void Function(double)? onExternalProgress,
+  }) async {
+    final uid = _userNotifier.value?.userId ?? '';
+    final tok = api.token ?? '';
+    if (uid.isEmpty || tok.isEmpty) {
+      throw Exception('Sesi login tidak valid. Silakan masuk kembali.');
+    }
+    setState(() {
+      downloadErrors.remove(pack.id);
+      downloadProgress[pack.id] = 0.05;
+    });
+    try {
+      await SoundpackStorage.downloadPack(
+        userId: uid,
+        pack: pack,
+        baseUrl: api.baseUrl,
+        token: tok,
+        onProgress: (p) {
+          onExternalProgress?.call(p);
+          if (mounted) setState(() => downloadProgress[pack.id] = p);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        downloadProgress.remove(pack.id);
+        installedPackIds.add(pack.id);
+        if (!_manuallyDisabledPackIds.contains(pack.id)) {
+          activePackIds.add(pack.id);
+        }
+      });
+      _toast('${pack.title} berhasil diunduh & siap dipakai AI Deteksi Panel.');
+    } catch (e) {
+      final msg = e.toString().replaceAll('Exception: ', '');
+      if (mounted) {
+        setState(() {
+          downloadProgress.remove(pack.id);
+          downloadErrors[pack.id] = msg;
+        });
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _deleteInstalledPack(SoundPack pack) async {
+    if (pack.isOrigin) {
+      _toast('Soundpack Original bawaan tidak dapat dihapus.');
+      return;
+    }
+    final uid = _userNotifier.value?.userId ?? '';
+    await SoundpackStorage.deleteInstalledPack(userId: uid, packId: pack.id);
+    if (!mounted) return;
+    setState(() {
+      installedPackIds.remove(pack.id);
+      activePackIds.remove(pack.id);
+      if (activePackIds.isEmpty) activePackIds.add('origin');
+    });
+    _toast('${pack.title} dihapus dari perangkat. Hak kepemilikan tetap aman.');
+  }
+
   Future<void> syncUserData() async {
     if (!api.isAuthenticated) return;
     await _checkServerHealth();
+    await _refreshSoundpackCatalog();
     try {
+      final me = await api.getMe();
       final sub = await api.getSubscriptionStatus();
       final payments = await api.getPayments();
       final ownedPacks = await api.getOwnedSoundPacks();
       final quota = await api.getAiQuota();
+      final localInstalled = await SoundpackStorage.getInstalledPackIds(me.userId);
       if (!mounted) return;
       setState(() {
+        _setUser(me);
         pro = sub.isPro;
         proEndsAt = sub.endsAt;
+        audio.setSpatialAudio(sub.isPro && spatialAudioEnabled);
         freeLimitMinutes = quota.freeLimitMinutes;
         usedTodayMinutes = quota.usedTodayMinutes;
         remainingMinutes = quota.remainingMinutes;
+        installedPackIds = localInstalled;
         orders.clear();
         for (final p in payments) {
           final isSub = p.orderId.startsWith('SUB-');
@@ -185,21 +278,28 @@ class _AudiCoShellState extends State<AudiCoShell> {
             method: p.paymentType ?? 'QRIS',
             created: p.createdAt,
             subscription: isSub,
+            paidAt: p.paidAt,
+            status: p.transactionStatus,
+            channel: p.paymentChannel,
           )..paid = p.isPaid;
           orders.add(o);
         }
         owned.clear();
+        final validInstalledActive = <String>{'origin'};
         for (final op in ownedPacks) {
           owned.add(op.title);
-          // Otomatis aktifkan soundpack premium yang dimiliki ke Merged Pool
-          // kecuali user sengaja menonaktifkannya di Pengaturan Soundpack
-          for (final pack in SoundPack.catalog) {
+          // Hanya aktifkan otomatis di Merged Pool jika SUDAH dimiliki & SUDAH diunduh lokal
+          for (final pack in allPacks.where((p) => !p.isOrigin)) {
             if (pack.title.toLowerCase() == op.title.toLowerCase() &&
+                installedPackIds.contains(pack.id) &&
                 !_manuallyDisabledPackIds.contains(pack.id)) {
-              activePackIds.add(pack.id);
+              validInstalledActive.add(pack.id);
             }
           }
         }
+        activePackIds
+          ..clear()
+          ..addAll(validInstalledActive);
       });
     } catch (e) {
       debugPrint('AudiCo syncUserData error: $e');
@@ -234,11 +334,17 @@ class _AudiCoShellState extends State<AudiCoShell> {
     });
 
     try {
+      final uid = _userNotifier.value?.userId ?? '';
+      final readyActivePacks = activePackIds
+          .where((id) => id == 'origin' || installedPackIds.contains(id))
+          .toList();
+      if (readyActivePacks.isEmpty) readyActivePacks.add('origin');
+
       final res = await api.analyzePanel(
         imageBytes: bytes,
         filename: filename,
         currentTrack: audio.currentTrack,
-        activePackIds: activePackIds.toList(),
+        activePackIds: readyActivePacks,
       );
       if (!mounted) return;
 
@@ -255,21 +361,40 @@ class _AudiCoShellState extends State<AudiCoShell> {
         }
       });
 
+      // Resolusi path audio lokal hasil unduhan / URL backend / aset Origin
+      final playableAmbient = await SoundpackStorage.resolvePlayablePath(
+        userId: uid,
+        packId: res.resolvedPackId,
+        assetPath: res.ambientAssetPath,
+        baseUrl: api.baseUrl,
+      );
+
       // Terapkan transisi audio nyata (smooth fade ambient + overlay one-shot SFX)
       if (res.shouldSwitch || audio.currentTrack == null) {
         await audio.crossfadeToTrack(
           res.ambientTrack,
-          assetPath: res.ambientAssetPath,
+          assetPath: playableAmbient,
           fadeDurationMs: res.fadeDurationMs,
           force: audio.currentTrack == null,
         );
       }
       if (res.sfxTracks.isNotEmpty) {
+        final playableSfx = <String>[];
+        for (final p in res.sfxAssetPaths) {
+          playableSfx.add(
+            await SoundpackStorage.resolvePlayablePath(
+              userId: uid,
+              packId: res.resolvedPackId,
+              assetPath: p,
+              baseUrl: api.baseUrl,
+            ),
+          );
+        }
         await audio.playSfxTracks(
           res.sfxTracks,
-          assetPaths: res.sfxAssetPaths,
+          assetPaths: playableSfx,
         );
-        if (pro) {
+        if (pro && hapticEnabled) {
           await screenScanner.triggerHaptic();
         }
       }
@@ -419,7 +544,13 @@ class _AudiCoShellState extends State<AudiCoShell> {
     MaterialPageRoute<void>(
       builder: (c) => DetailScreen(
         pack: p,
-        owned: owned.contains(p.title),
+        owned: p.isOrigin ||
+            owned.any((t) => t.toLowerCase() == p.title.toLowerCase()),
+        installed: p.isOrigin || installedPackIds.contains(p.id),
+        apiBaseUrl: api.baseUrl,
+        onDownload: (pack, onProg) =>
+            _downloadPack(pack, onExternalProgress: onProg),
+        onDeleteInstalled: _deleteInstalledPack,
         onBuy: () => checkout(p.title, p.amount),
       ),
     ),
@@ -520,9 +651,9 @@ class _AudiCoShellState extends State<AudiCoShell> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Keluar dari akun?'),
+        title: const Text('Keluar dari AudiCo?'),
         content: const Text(
-          'Kamu akan keluar dari akun ini. Data langganan PRO dan riwayat transaksi tersimpan aman di database.',
+          'Kamu akan keluar dari sesi saat ini dan perlu masuk kembali untuk melanjutkan. Lanjutkan keluar?',
         ),
         actions: [
           TextButton(
@@ -531,7 +662,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Ya, keluar'),
+            child: const Text('Keluar'),
           ),
         ],
       ),
@@ -544,10 +675,12 @@ class _AudiCoShellState extends State<AudiCoShell> {
       await TokenStorage.clearToken();
       setState(() {
         entered = false;
-        name = '';
-        email = '';
+        _setUser(null);
         orders.clear();
         owned.clear();
+        installedPackIds = <String>{'origin'};
+        downloadProgress.clear();
+        downloadErrors.clear();
         _manuallyDisabledPackIds.clear();
         activePackIds
           ..clear()
@@ -565,8 +698,12 @@ class _AudiCoShellState extends State<AudiCoShell> {
     context,
     MaterialPageRoute<void>(
       builder: (c) => SoundpackSettingsScreen(
+        packs: allPacks,
         ownedTitles: owned,
+        installedPackIds: installedPackIds,
         activePackIds: activePackIds,
+        downloadProgress: downloadProgress,
+        downloadErrors: downloadErrors,
         onTogglePack: (packId, enabled) {
           setState(() {
             if (enabled) {
@@ -578,10 +715,13 @@ class _AudiCoShellState extends State<AudiCoShell> {
             }
           });
         },
+        onDownloadPack: (pack) => _downloadPack(pack),
+        onDeleteInstalledPack: _deleteInstalledPack,
         onOpenMarketplace: (pack) {
           Navigator.pop(c);
           openPack(pack);
         },
+        onRefreshCatalog: syncUserData,
       ),
     ),
   );
@@ -591,6 +731,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
   void _openAudioMixer() => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setModalState) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
@@ -599,7 +740,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Audio Mixer',
+              'Audio Mixer & Fitur PRO',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 16),
@@ -620,149 +761,160 @@ class _AudiCoShellState extends State<AudiCoShell> {
                 setModalState(() {});
               },
             ),
+            const Divider(height: 22),
+            Row(
+              children: [
+                Icon(
+                  pro ? Icons.vibration : Icons.lock_outline,
+                  color: pro ? AppTheme.green : AppTheme.muted,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Haptic Feedback',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
+                      Text(
+                        pro
+                            ? 'Getaran perangkat saat adegan aksi terdeteksi'
+                            : 'Terkunci • Khusus pengguna AudiCo PRO',
+                        style: const TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: pro && hapticEnabled,
+                  onChanged: pro
+                      ? (v) {
+                          setState(() => hapticEnabled = v);
+                          setModalState(() {});
+                        }
+                      : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  pro ? Icons.surround_sound : Icons.lock_outline,
+                  color: pro ? AppTheme.green : AppTheme.muted,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '3D Spatial Audio',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
+                      Text(
+                        pro
+                            ? 'Pengalaman audio spasial 3D yang imersif'
+                            : 'Terkunci • Khusus pengguna AudiCo PRO',
+                        style: const TextStyle(fontSize: 11.5, color: AppTheme.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: pro && spatialAudioEnabled,
+                  onChanged: pro
+                      ? (v) async {
+                          setState(() => spatialAudioEnabled = v);
+                          await audio.setSpatialAudio(v);
+                          setModalState(() {});
+                        }
+                      : null,
+                ),
+              ],
+            ),
+            if (!pro) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    upgrade();
+                  },
+                  icon: const Icon(Icons.workspace_premium_outlined, size: 18),
+                  label: const Text('Buka dengan AudiCo PRO'),
+                ),
+              ),
+            ],
           ],
         ),
       ),
     ),
   );
 
-  Widget setting(IconData icon, String title, VoidCallback onTap) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: Icon(icon, color: AppTheme.green),
-    title: Text(title),
-    trailing: const Icon(Icons.chevron_right, size: 20),
-    onTap: onTap,
+  void openAccountDetail() => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => AccountDetailScreen(
+        userListenable: _userNotifier,
+        onEditName: (newName) async {
+          final updated = await api.updateDisplayName(name: newName);
+          if (!mounted) return;
+          setState(() => _setUser(updated));
+        },
+        onRequestEmailChange: (newEmail) =>
+            api.requestEmailChange(newEmail: newEmail),
+        onConfirmEmailChange: (newEmail, otp) async {
+          final updated = await api.confirmEmailChange(newEmail: newEmail, otp: otp);
+          if (!mounted) return;
+          setState(() => _setUser(updated));
+        },
+        onSetPassword: (newPassword, confirmPassword) async {
+          final updated = await api.setPassword(
+            newPassword: newPassword,
+            confirmPassword: confirmPassword,
+          );
+          if (!mounted) return;
+          setState(() => _setUser(updated));
+        },
+        onChangePassword: (oldPassword, newPassword) async {
+          final updated = await api.changePassword(
+            oldPassword: oldPassword,
+            newPassword: newPassword,
+          );
+          if (updated != null && mounted) {
+            setState(() => _setUser(updated));
+          }
+        },
+        onRequestPasswordResetOtp: () => api.requestPasswordResetOtp(),
+        onConfirmPasswordReset: (otp, newPassword, confirmPassword) async {
+          final updated = await api.confirmPasswordReset(
+            otp: otp,
+            newPassword: newPassword,
+            confirmPassword: confirmPassword,
+          );
+          if (!mounted) return;
+          setState(() => _setUser(updated));
+        },
+      ),
+    ),
   );
 
-  Widget profile() => PageBody(
-    children: [
-      const Heading('Profil', subtitle: 'Akun dan preferensi membaca kamu.'),
-      const SizedBox(height: 24),
-      Panel(
-        child: Row(
-          children: [
-            const CircleAvatar(
-              radius: 28,
-              backgroundColor: Color(0xFFE5EDD9),
-              child: Icon(
-                Icons.person_outline,
-                color: AppTheme.green,
-                size: 30,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name.isEmpty ? 'Pengguna AudiCo' : name,
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    email,
-                    style: const TextStyle(fontSize: 12, color: AppTheme.muted),
-                  ),
-                  const SizedBox(height: 8),
-                  Tag(pro ? 'PRO AKTIF' : 'PAKET GRATIS'),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 20),
-      if (!pro) ...[
-        Panel(
-          dark: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Buka semua fitur AudiCo',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Scan AI tanpa batas, audio adaptif penuh, dan haptic feedback.',
-                style: TextStyle(color: Colors.white70),
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.lime,
-                  foregroundColor: AppTheme.green,
-                ),
-                onPressed: upgrade,
-                child: const Text('Upgrade ke PRO'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-      ],
-      setting(
-        Icons.person_outline,
-        'Edit profil',
-        () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) => EditProfileScreen(
-              name: name,
-              email: email,
-              onSave: (n, e) async {
-                final updated = await api.updateProfile(name: n, email: e);
-                if (!mounted) return;
-                setState(() {
-                  name = updated.name;
-                  email = updated.email;
-                });
-              },
-            ),
-          ),
-        ),
-      ),
-      setting(
-        Icons.lock_outline,
-        'Ubah kata sandi',
-        () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) => ChangePasswordScreen(
-              onSubmit: (oldP, newP) => api.changePassword(
-                oldPassword: oldP,
-                newPassword: newP,
-              ),
-            ),
-          ),
-        ),
-      ),
-      setting(Icons.tune, 'Audio Mixer (Ambient & SFX)', _openAudioMixer),
-      setting(
-        Icons.workspace_premium_outlined,
-        'Langganan AudiCo PRO',
-        upgrade,
-      ),
-      setting(
-        Icons.receipt_long_outlined,
-        'Riwayat transaksi',
-        () => setState(() => tab = 2),
-      ),
-      setting(Icons.library_music_outlined, 'Pengaturan Soundpack', openSoundpackSettings),
-      setting(Icons.layers_outlined, 'Perizinan Overlay & Layar', permissions),
-      setting(Icons.logout, 'Keluar', logout),
-      const SizedBox(height: 16),
-      const Notice(
-        'AudiCo • Data akun, langganan PRO, dan riwayat transaksi tersimpan di database.',
-      ),
-    ],
+  Widget profile() => ProfileScreen(
+    userListenable: _userNotifier,
+    pro: pro,
+    onOpenAccountDetail: openAccountDetail,
+    onOpenAudioMixer: _openAudioMixer,
+    onOpenUpgrade: upgrade,
+    onOpenTransactions: () => setState(() => tab = 2),
+    onOpenSoundpacks: openSoundpackSettings,
+    onOpenPermissions: permissions,
+    onLogout: logout,
   );
 
   Widget home() {
@@ -870,6 +1022,42 @@ class _AudiCoShellState extends State<AudiCoShell> {
                   color: AppTheme.green,
                 ),
               ),
+              if (pro && proEndsAt != null) ...[
+                const SizedBox(height: 12),
+                Builder(
+                  builder: (_) {
+                    const months = [
+                      'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+                      'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+                    ];
+                    final local = proEndsAt!.toLocal();
+                    final hh = local.hour.toString().padLeft(2, '0');
+                    final mm = local.minute.toString().padLeft(2, '0');
+                    final expText =
+                        '${local.day} ${months[local.month - 1]} ${local.year}, $hh:$mm';
+                    return Row(
+                      children: [
+                        const Icon(
+                          Icons.event_available_outlined,
+                          size: 15,
+                          color: AppTheme.green,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'PRO aktif hingga $expText',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.green,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -901,7 +1089,7 @@ class _AudiCoShellState extends State<AudiCoShell> {
                   : const Icon(Icons.document_scanner_outlined),
               label: Text(
                 analyzingPanel
-                    ? 'Menganalisis panel via Gemini AI...'
+                    ? 'Menganalisis panel komik...'
                     : 'Scan gambar panel komik (AI)',
               ),
             ),
@@ -926,51 +1114,69 @@ class _AudiCoShellState extends State<AudiCoShell> {
 
         const SizedBox(height: 12),
         Panel(
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: serverOnline ? const Color(0xFFEAF0E5) : Colors.red.shade50,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(
-                  serverOnline ? Icons.cloud_done_outlined : Icons.cloud_off,
-                  color: serverOnline ? AppTheme.green : Colors.red.shade700,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Server AI (Gemini Flash)',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      !serverOnline
-                          ? 'Server tidak terhubung'
-                          : (analyzingPanel
-                              ? 'Memproses frame panel komik...'
-                              : 'Soundpack Original • 14 audio siap'),
-                      style: const TextStyle(color: AppTheme.muted, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+          child: Builder(
+            builder: (_) {
+              final activePacks = allPacks
+                  .where((p) => activePackIds.contains(p.id) && (p.isOrigin || installedPackIds.contains(p.id)))
+                  .toList();
+              final totalAudio = activePacks.fold<int>(
+                0,
+                (sum, p) =>
+                    sum +
+                    p.ambientSettings.length +
+                    p.ambientMoods.length +
+                    p.sfxSlots.length,
+              );
+              final packSummary = activePacks.length == 1 && activePacks.first.isOrigin
+                  ? 'Soundpack Original • $totalAudio audio siap'
+                  : '${activePacks.map((p) => p.title).join(' + ')} • $totalAudio audio siap';
+              return Row(
                 children: [
-                  const Text('Latensi', style: TextStyle(color: AppTheme.muted, fontSize: 11)),
-                  Text(
-                    aiLatencyMs != null ? '$aiLatencyMs ms' : '-',
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.green),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: serverOnline ? const Color(0xFFEAF0E5) : Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      serverOnline ? Icons.cloud_done_outlined : Icons.cloud_off,
+                      color: serverOnline ? AppTheme.green : Colors.red.shade700,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'AI Deteksi Panel',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          !serverOnline
+                              ? 'Server tidak terhubung'
+                              : (analyzingPanel
+                                  ? 'Memproses frame panel komik...'
+                                  : packSummary),
+                          style: const TextStyle(color: AppTheme.muted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text('Latensi', style: TextStyle(color: AppTheme.muted, fontSize: 11)),
+                      Text(
+                        aiLatencyMs != null ? '$aiLatencyMs ms' : '-',
+                        style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.green),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
+              );
+            },
           ),
         ),
         const SizedBox(height: 24),
@@ -1082,7 +1288,13 @@ class _AudiCoShellState extends State<AudiCoShell> {
     return Scaffold(
       body: SafeArea(
         child: tab == 1
-            ? ShopScreen(onOpen: openPack)
+            ? ShopScreen(
+                onOpen: openPack,
+                packs: allPacks.where((p) => !p.isOrigin).toList(),
+                ownedTitles: owned,
+                installedPackIds: installedPackIds,
+                onRefresh: syncUserData,
+              )
             : tab == 2
             ? TransactionsScreen(orders: orders)
             : tab == 3

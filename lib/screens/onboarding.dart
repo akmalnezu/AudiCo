@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -341,7 +340,7 @@ class _AuthScreenState extends State<AuthScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const _GoogleLogoIcon(size: 20),
+                const GoogleLogoIcon(size: 20),
                 const SizedBox(width: 12),
                 Text(
                   register ? 'Daftar dengan Google' : 'Masuk dengan Google',
@@ -517,58 +516,6 @@ class _AuthScreenState extends State<AuthScreen> {
       ],
     ),
   );
-}
-
-/// Ikon logo Google 4 warna (merah, kuning, hijau, biru) yang tajam di semua resolusi.
-class _GoogleLogoIcon extends StatelessWidget {
-  const _GoogleLogoIcon({this.size = 20});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: size,
-    height: size,
-    child: CustomPaint(painter: _GoogleLogoPainter()),
-  );
-}
-
-class _GoogleLogoPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final radius = size.width * 0.40;
-    final strokeWidth = size.width * 0.19;
-    final rect = Rect.fromCircle(center: Offset(cx, cy), radius: radius);
-
-    Paint arcPaint(Color color) => Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..strokeCap = StrokeCap.butt;
-
-    // Merah (atas)
-    canvas.drawArc(rect, 1.18 * math.pi, 0.62 * math.pi, false, arcPaint(const Color(0xFFEA4335)));
-    // Kuning (kiri)
-    canvas.drawArc(rect, 0.78 * math.pi, 0.43 * math.pi, false, arcPaint(const Color(0xFFFBBC05)));
-    // Hijau (bawah)
-    canvas.drawArc(rect, 0.22 * math.pi, 0.59 * math.pi, false, arcPaint(const Color(0xFF34A853)));
-    // Biru (kanan-bawah)
-    canvas.drawArc(rect, -0.02 * math.pi, 0.27 * math.pi, false, arcPaint(const Color(0xFF4285F4)));
-
-    // Palang horizontal biru pada huruf G
-    final barPaint = Paint()
-      ..color = const Color(0xFF4285F4)
-      ..style = PaintingStyle.fill;
-    final barHalfH = strokeWidth * 0.48;
-    canvas.drawRect(
-      Rect.fromLTRB(cx - strokeWidth * 0.05, cy - barHalfH, cx + radius + strokeWidth * 0.48, cy + barHalfH),
-      barPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Layar konfirmasi kode OTP 6 digit dengan 6 kotak PIN yang rapi.

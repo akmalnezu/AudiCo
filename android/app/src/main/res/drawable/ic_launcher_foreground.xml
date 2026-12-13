@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle circular depth rings inside Android adaptive safe zone -->
+    <path
+        android:fillColor="#1C5444"
+        android:pathData="M54,23 A31,31 0 1,0 54,85 A31,31 0 1,0 54,23 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2F725E"
+        android:strokeWidth="1.5"
+        android:pathData="M54,24.5 A29.5,29.5 0 1,0 54,83.5 A29.5,29.5 0 1,0 54,24.5 Z" />
+
+    <!-- AudiCo 5-bar waveform emblem (lime #D7F56A + bright white peak) -->
+    <!-- Bar 1 (far left) -->
+    <path
+        android:fillColor="#D7F56A"
+        android:pathData="M34,47.5 C34,45.84 35.34,44.5 37,44.5 C38.66,44.5 40,45.84 40,47.5 L40,60.5 C40,62.16 38.66,63.5 37,63.5 C35.34,63.5 34,62.16 34,60.5 Z" />
+    <!-- Bar 2 (mid left) -->
+    <path
+        android:fillColor="#D7F56A"
+        android:pathData="M42.5,39 C42.5,37.34 43.84,36 45.5,36 C47.16,36 48.5,37.34 48.5,39 L48.5,69 C48.5,70.66 47.16,72 45.5,72 C43.84,72 42.5,70.66 42.5,69 Z" />
+    <!-- Bar 3 (center peak) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51,33.5 C51,31.84 52.34,30.5 54,30.5 C55.66,30.5 57,31.84 57,33.5 L57,74.5 C57,76.16 55.66,77.5 54,77.5 C52.34,77.5 51,76.16 51,74.5 Z" />
+    <!-- Bar 4 (mid right) -->
+    <path
+        android:fillColor="#D7F56A"
+        android:pathData="M59.5,41 C59.5,39.34 60.84,38 62.5,38 C64.16,38 65.5,39.34 65.5,41 L65.5,67 C65.5,68.66 64.16,70 62.5,70 C60.84,70 59.5,68.66 59.5,67 Z" />
+    <!-- Bar 5 (far right) -->
+    <path
+        android:fillColor="#D7F56A"
+        android:pathData="M68,48.5 C68,46.84 69.34,45.5 71,45.5 C72.66,45.5 74,46.84 74,48.5 L74,59.5 C74,61.16 72.66,62.5 71,62.5 C69.34,62.5 68,61.16 68,59.5 Z" />
+</vector>

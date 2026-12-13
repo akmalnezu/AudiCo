@@ -1,0 +1,140 @@
+/* AudiCo Landing Page — Custom Visual System & Animations */
+:root {
+  --audico-bg: #133A27;
+  --audico-bg-deep: #0D281B;
+  --audico-surface: #1A4731;
+  --audico-lime: #D7F858;
+  --audico-text: #FFFFFF;
+  --audico-muted: #B8C9C0;
+  --audico-border: rgba(215, 248, 88, 0.18);
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--audico-bg);
+  color: var(--audico-text);
+}
+
+body {
+  background: radial-gradient(circle at 80% 10%, rgba(215, 248, 88, 0.08), transparent 42%),
+              linear-gradient(180deg, #133A27 0%, #0D281B 52%, #133A27 100%);
+  overflow-x: hidden;
+}
+
+/* Glass / Elevated Surface Card */
+.audico-card {
+  background: linear-gradient(160deg, rgba(26, 71, 49, 0.88), rgba(16, 51, 34, 0.78));
+  border: 1px solid rgba(215, 248, 88, 0.18);
+  backdrop-filter: blur(12px);
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.audico-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(215, 248, 88, 0.42);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+}
+
+/* Primary Lime CTA */
+.btn-lime {
+  background-color: #D7F858;
+  color: #133A27;
+  font-weight: 700;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.btn-lime:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 28px rgba(215, 248, 88, 0.28);
+}
+
+.btn-outline {
+  border: 1px solid rgba(215, 248, 88, 0.35);
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.04);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.btn-outline:hover {
+  background: rgba(215, 248, 88, 0.12);
+  border-color: #D7F858;
+  transform: translateY(-1px);
+}
+
+/* Concentric Pulse Rings (Identik Layar Pembuka Aplikasi AudiCo) */
+@keyframes audicoPulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.22;
+  }
+  100% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+}
+
+.pulse-ring-1 {
+  animation: audicoPulse 3.6s ease-in-out infinite;
+}
+.pulse-ring-2 {
+  animation: audicoPulse 3.6s ease-in-out 0.9s infinite;
+}
+.pulse-ring-3 {
+  animation: audicoPulse 3.6s ease-in-out 1.8s infinite;
+}
+
+/* 9-Bar Lime Equalizer Animation */
+@keyframes eqBounce {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+
+.eq-bar {
+  transform-origin: center;
+  animation: eqBounce 1.3s ease-in-out infinite;
+}
+
+.eq-paused .eq-bar {
+  animation-play-state: paused;
+}
+
+.eq-bar:nth-child(1) { animation-delay: 0.05s; height: 14px; }
+.eq-bar:nth-child(2) { animation-delay: 0.22s; height: 26px; }
+.eq-bar:nth-child(3) { animation-delay: 0.12s; height: 18px; }
+.eq-bar:nth-child(4) { animation-delay: 0.35s; height: 38px; }
+.eq-bar:nth-child(5) { animation-delay: 0.0s;  height: 30px; }
+.eq-bar:nth-child(6) { animation-delay: 0.28s; height: 20px; }
+.eq-bar:nth-child(7) { animation-delay: 0.16s; height: 34px; }
+.eq-bar:nth-child(8) { animation-delay: 0.40s; height: 16px; }
+.eq-bar:nth-child(9) { animation-delay: 0.24s; height: 24px; }
+
+/* FAQ Accordion Transition */
+.faq-content {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 0.3s ease, padding 0.25s ease;
+}
+
+.faq-item.open .faq-content {
+  max-height: 320px;
+}
+
+.faq-item.open .faq-chevron {
+  transform: rotate(180deg);
+}
+
+.faq-chevron {
+  transition: transform 0.25s ease;
+}
+
+/* Modal Backdrop */
+.modal-overlay {
+  background: rgba(6, 20, 13, 0.78);
+  backdrop-filter: blur(8px);
+}

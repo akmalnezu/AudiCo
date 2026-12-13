@@ -42,14 +42,41 @@ class AudioService {
   bool _playing = false;
   double _ambientVolume = 0.85;
   double _sfxVolume = 1.0;
+  bool _spatialAudio = false;
 
   String? get currentTrack => _currentTrack;
   bool get isPlaying => _playing;
   double get ambientVolume => _ambientVolume;
   double get sfxVolume => _sfxVolume;
+  bool get spatialAudio => _spatialAudio;
+
+  /// Aktifkan/nonaktifkan mode 3D Spatial Audio (khusus pengguna PRO).
+  Future<void> setSpatialAudio(bool enabled) async {
+    _spatialAudio = enabled;
+    try {
+      await _ambientA.setBalance(0.0);
+      await _ambientB.setBalance(0.0);
+      await _sfxPlayer.setBalance(enabled ? 0.15 : 0.0);
+    } catch (_) {}
+  }
 
   AudioPlayer get _activePlayer => _useA ? _ambientA : _ambientB;
   AudioPlayer get _standbyPlayer => _useA ? _ambientB : _ambientA;
+
+  /// Konversi path menjadi `Source` AudioPlayers:
+  /// - `file://...` -> `DeviceFileSource` (file unduhan lokal perangkat)
+  /// - `http(s)://...` -> `UrlSource` (streaming audio pack dinamis dari Admin Panel / Web)
+  /// - lainnya -> `AssetSource` (aset bawaan Flutter Origin)
+  Source _sourceFor(String trackOrPath) {
+    final cleaned = trackOrPath.trim();
+    if (cleaned.startsWith('file://')) {
+      return DeviceFileSource(cleaned.substring('file://'.length));
+    }
+    if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+      return UrlSource(cleaned);
+    }
+    return AssetSource(assetForOriginalTrack(cleaned));
+  }
 
   /// Konversi nama track soundpack Original menjadi path relatif `AssetSource`
   /// (AudioPlayers otomatis menambahkan prefix `assets/`).
@@ -94,11 +121,9 @@ class AudioService {
   }) async {
     if (!force && _currentTrack == trackName && _playing) return;
 
-    final primarySource = AssetSource(
-      assetPath != null && assetPath.isNotEmpty
-          ? assetForOriginalTrack(assetPath)
-          : assetForScene(trackName),
-    );
+    final primarySource = assetPath != null && assetPath.isNotEmpty
+        ? _sourceFor(assetPath)
+        : AssetSource(assetForScene(trackName));
     final outgoing = _activePlayer;
     final incoming = _standbyPlayer;
     final halfMs = (fadeDurationMs / 2).round().clamp(150, 600);
@@ -154,7 +179,7 @@ class AudioService {
       try {
         await _sfxPlayer.stop();
         await _sfxPlayer.setVolume(_sfxVolume);
-        await _sfxPlayer.play(AssetSource(assetForOriginalTrack(path)));
+        await _sfxPlayer.play(_sourceFor(path));
         await Future<void>.delayed(const Duration(milliseconds: 650));
       } catch (e) {
         debugPrint('AudiCo SFX error ($path): $e');

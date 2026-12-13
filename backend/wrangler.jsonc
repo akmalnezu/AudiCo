@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "audico-api",
+  "main": "src/entry.py",
+  "compatibility_date": "2025-11-01",
+  "compatibility_flags": ["python_workers"],
+  "observability": {
+    "enabled": true
+  },
+
+  // Binding R2 langsung untuk streaming APK & media tanpa batas memori & bebas blokir ISP *.r2.dev
+  "r2_buckets": [
+    {
+      "binding": "R2_BUCKET",
+      "bucket_name": "audico-soundpacks"
+    }
+  ],
+
+  // Variabel non-rahasia (nilai rahasia wajib didaftarkan via `wrangler secret put`)
+  "vars": {
+    "CLOUDFLARE_WORKERS": "true",
+    "DB_PORT": "4000",
+    "DB_NAME": "audico",
+    "DB_SSL": "true",
+    "DB_USE_NULL_POOL": "true",
+    "JWT_EXPIRE_MINUTES": "1440",
+    "EMAIL_PROVIDER": "brevo",
+    "EMAIL_SENDER": "AudiCo <akmalnuzulla@gmail.com>",
+    "OTP_EXPIRE_MINUTES": "10",
+    "OTP_MAX_ATTEMPTS": "5",
+    "OTP_RESEND_COOLDOWN_SECONDS": "30",
+    "MIDTRANS_IS_PRODUCTION": "false",
+    "GEMINI_MODEL": "gemini-2.5-flash",
+    "ADMIN_ORIGIN_URL": "https://admin.audico.art",
+    "CORS_ORIGINS": "https://admin.audico.art,https://audico.art,https://www.audico.art,https://audico-admin.pages.dev",
+    "R2_ACCOUNT_ID": "911ed1ad211e1f33cc0c83395aee358d",
+    "R2_BUCKET_NAME": "audico-soundpacks",
+    "R2_PUBLIC_URL": "https://pub-fa7f2e625a21493589afc1b1d21e64f7.r2.dev"
+  }
+}

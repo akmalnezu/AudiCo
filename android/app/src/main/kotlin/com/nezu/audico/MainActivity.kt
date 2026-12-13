@@ -67,6 +67,9 @@ class MainActivity : FlutterActivity() {
                         prefs.edit().remove("jwt_token").apply()
                         result.success(true)
                     }
+                    "getAppFilesDir" -> {
+                        result.success(filesDir.absolutePath)
+                    }
                     else -> result.notImplemented()
                 }
             }

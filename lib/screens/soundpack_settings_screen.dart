@@ -4,22 +4,37 @@ import '../models/sound_pack.dart';
 import '../theme/app_theme.dart';
 import '../widgets/design.dart';
 
-/// Halaman Pengaturan Soundpack (Merged Pool: Origin + Premium Aktif).
-/// User dapat mengaktifkan/menonaktifkan tiap soundpack yang dimiliki, melihat
-/// status kepemilikan (Origin vs Premium), serta meninjau isi slot ambient & SFX.
+/// Halaman Pengaturan Soundpack (Merged Pool: Origin + Premium Terinstal & Aktif).
+/// - Soundpack Original selalu tersedia bawaan & DILINDUNGI dari penghapusan.
+/// - Soundpack yang sudah dimiliki user dapat diunduh ke perangkat (dengan progres & retry)
+///   atau dihapus dari penyimpanan lokal untuk menghemat ruang tanpa mencabut hak kepemilikan.
 class SoundpackSettingsScreen extends StatefulWidget {
   const SoundpackSettingsScreen({
     super.key,
+    required this.packs,
     required this.ownedTitles,
+    required this.installedPackIds,
     required this.activePackIds,
+    required this.downloadProgress,
+    required this.downloadErrors,
     required this.onTogglePack,
+    required this.onDownloadPack,
+    required this.onDeleteInstalledPack,
     required this.onOpenMarketplace,
+    required this.onRefreshCatalog,
   });
 
+  final List<SoundPack> packs;
   final Set<String> ownedTitles;
+  final Set<String> installedPackIds;
   final Set<String> activePackIds;
+  final Map<String, double> downloadProgress;
+  final Map<String, String> downloadErrors;
   final void Function(String packId, bool enabled) onTogglePack;
+  final Future<void> Function(SoundPack pack) onDownloadPack;
+  final Future<void> Function(SoundPack pack) onDeleteInstalledPack;
   final ValueChanged<SoundPack> onOpenMarketplace;
+  final Future<void> Function() onRefreshCatalog;
 
   @override
   State<SoundpackSettingsScreen> createState() => _SoundpackSettingsScreenState();
@@ -27,12 +42,19 @@ class SoundpackSettingsScreen extends StatefulWidget {
 
 class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
   late Set<String> _active = {...widget.activePackIds};
+  late Set<String> _installed = {...widget.installedPackIds};
+  late Map<String, double> _progress = {...widget.downloadProgress};
+  late Map<String, String> _errors = {...widget.downloadErrors};
+  bool _refreshing = false;
 
   bool _isOwned(SoundPack pack) =>
       pack.isOrigin ||
       widget.ownedTitles.any(
         (t) => t.toLowerCase() == pack.title.toLowerCase(),
       );
+
+  bool _isInstalled(SoundPack pack) =>
+      pack.isOrigin || _installed.contains(pack.id);
 
   void _toggle(SoundPack pack, bool value) {
     if (!value && _active.length <= 1 && _active.contains(pack.id)) {
@@ -54,6 +76,53 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
     widget.onTogglePack(pack.id, value);
   }
 
+  Future<void> _handleDownload(SoundPack pack) async {
+    setState(() {
+      _errors.remove(pack.id);
+      _progress[pack.id] = 0.05;
+    });
+    try {
+      await widget.onDownloadPack(pack);
+      if (!mounted) return;
+      setState(() {
+        _progress.remove(pack.id);
+        _installed.add(pack.id);
+        _active.add(pack.id);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _progress.remove(pack.id);
+        _errors[pack.id] = e.toString().replaceAll('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _handleDelete(SoundPack pack) async {
+    if (pack.isOrigin) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Hapus ${pack.title} dari perangkat?'),
+        content: const Text(
+          'File audio lokal akan dihapus untuk menghemat ruang penyimpanan. Hak kepemilikan akunmu tetap aman dan kamu bisa mengunduhnya kembali kapan saja.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Hapus Lokal')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    await widget.onDeleteInstalledPack(pack);
+    if (!mounted) return;
+    setState(() {
+      _installed.remove(pack.id);
+      _active.remove(pack.id);
+      if (_active.isEmpty) _active.add('origin');
+    });
+  }
+
   Widget _slotChips(String title, List<SoundSlot> slots, Color accent) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -70,10 +139,7 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
           const SizedBox(width: 6),
           Text(
             '(${slots.length})',
-            style: const TextStyle(
-              fontSize: 11,
-              color: AppTheme.muted,
-            ),
+            style: const TextStyle(fontSize: 11, color: AppTheme.muted),
           ),
         ],
       ),
@@ -140,19 +206,40 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final activeNames = SoundPack.allPacks
-        .where((p) => _active.contains(p.id))
+    final activeNames = widget.packs
+        .where((p) => _active.contains(p.id) && _isInstalled(p))
         .map((p) => p.title)
         .toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Pengaturan Soundpack')),
+      appBar: AppBar(
+        title: const Text('Pengaturan Soundpack'),
+        actions: [
+          IconButton(
+            tooltip: 'Sinkronkan katalog & AI terbaru',
+            onPressed: _refreshing
+                ? null
+                : () async {
+                    setState(() => _refreshing = true);
+                    await widget.onRefreshCatalog();
+                    if (mounted) setState(() => _refreshing = false);
+                  },
+            icon: _refreshing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
+          ),
+        ],
+      ),
       body: PageBody(
         children: [
           const Heading(
             'Gabungan Soundpack',
             subtitle:
-                'Aktifkan satu atau lebih soundpack. AI akan menggabungkan seluruh slot aktif secara mulus saat membaca komik.',
+                'Unduh soundpack yang kamu miliki, lalu aktifkan untuk digabungkan pada AI Deteksi Panel.',
           ),
           const SizedBox(height: 18),
           Panel(
@@ -163,7 +250,7 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                 const Tag('MERGED POOL AKTIF'),
                 const SizedBox(height: 12),
                 Text(
-                  activeNames.join(' + '),
+                  activeNames.isEmpty ? 'Origin' : activeNames.join(' + '),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -172,18 +259,22 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Pack premium yang aktif diprioritaskan untuk tema khususnya; Origin otomatis menjadi jaring pengaman bila slot tidak tersedia.',
+                  'Soundpack terinstal yang aktif diprioritaskan oleh AI Deteksi Panel; Origin selalu menjadi jaring pengaman otomatis.',
                   style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 22),
-          for (final pack in SoundPack.allPacks) ...[
+          for (final pack in widget.packs) ...[
             Builder(
               builder: (context) {
                 final owned = _isOwned(pack);
-                final enabled = owned && _active.contains(pack.id);
+                final installed = _isInstalled(pack);
+                final enabled = owned && installed && _active.contains(pack.id);
+                final dlProgress = _progress[pack.id];
+                final dlError = _errors[pack.id];
+
                 return Panel(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -219,9 +310,11 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                                     Tag(
                                       pack.isOrigin
                                           ? 'ORIGIN • BAWAAN'
-                                          : (owned
-                                              ? 'PREMIUM • DIMILIKI'
-                                              : 'PREMIUM • ${pack.price}'),
+                                          : (!owned
+                                              ? 'PREMIUM • ${pack.price}'
+                                              : (installed
+                                                  ? 'TERINSTAL'
+                                                  : 'DIMILIKI • BELUM DIUNDUH')),
                                     ),
                                   ],
                                 ),
@@ -230,7 +323,9 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                           ),
                           Switch(
                             value: enabled,
-                            onChanged: owned ? (v) => _toggle(pack, v) : null,
+                            onChanged: (owned && installed)
+                                ? (v) => _toggle(pack, v)
+                                : null,
                           ),
                         ],
                       ),
@@ -246,10 +341,7 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                         children: [
                           for (final g in pack.genres)
                             Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
                                 color: pack.color.withValues(alpha: 0.08),
                                 borderRadius: BorderRadius.circular(8),
@@ -267,7 +359,46 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                       ),
                       const SizedBox(height: 14),
                       _slotSummaryBar(pack),
-                      if (!owned) ...[
+
+                      // Progres unduh / tombol unduh / tombol hapus lokal (Origin DILINDUNGI)
+                      if (dlProgress != null) ...[
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Mengunduh file audio ke perangkat...',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            Text(
+                              '${(dlProgress * 100).round()}%',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.green,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: LinearProgressIndicator(value: dlProgress, minHeight: 7),
+                        ),
+                      ] else if (dlError != null) ...[
+                        const SizedBox(height: 12),
+                        Text(dlError, style: TextStyle(color: Colors.red.shade700, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: () => _handleDownload(pack),
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: const Text('Coba Unduh Ulang'),
+                          ),
+                        ),
+                      ] else if (!owned) ...[
                         const SizedBox(height: 14),
                         SizedBox(
                           width: double.infinity,
@@ -275,6 +406,30 @@ class _SoundpackSettingsScreenState extends State<SoundpackSettingsScreen> {
                             onPressed: () => widget.onOpenMarketplace(pack),
                             icon: const Icon(Icons.storefront_outlined, size: 18),
                             label: Text('Buka ${pack.title} di Marketplace'),
+                          ),
+                        ),
+                      ] else if (!pack.isOrigin && !installed) ...[
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: () => _handleDownload(pack),
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: Text('Unduh ${pack.title}'),
+                          ),
+                        ),
+                      ] else if (!pack.isOrigin && installed) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.red.shade700,
+                              side: BorderSide(color: Colors.red.shade200),
+                            ),
+                            onPressed: () => _handleDelete(pack),
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            label: const Text('Hapus dari Perangkat'),
                           ),
                         ),
                       ],

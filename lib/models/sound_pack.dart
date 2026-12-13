@@ -45,6 +45,7 @@ class SoundPack {
     required this.sfxSlots,
     this.isOrigin = false,
     this.scene,
+    this.coverImageUrl,
   });
 
   final String id;
@@ -61,6 +62,7 @@ class SoundPack {
   final List<SoundSlot> sfxSlots;
   final bool isOrigin;
   final String? scene;
+  final String? coverImageUrl;
 
   String get price => isOrigin ? 'Gratis (Bawaan)' : rupiah(amount);
   bool get isPremium => !isOrigin;
@@ -176,6 +178,93 @@ class SoundPack {
 
   /// Seluruh soundpack (Origin + Marketplace).
   static const allPacks = [origin, ...catalog];
+
+  /// Parse manifest dinamis dari `GET /api/scanner/soundpacks` (termasuk pack baru dari Admin Panel).
+  static SoundPack fromManifestJson(Map<String, dynamic> json) {
+    final id = (json['id'] as String? ?? '').trim().toLowerCase();
+    final title = (json['title'] as String? ?? 'Soundpack').trim();
+    final desc = (json['description'] as String? ?? '').trim();
+    final isOrigin = json['is_origin'] as bool? ?? (id == 'origin');
+    final price = (json['price'] as num?)?.toInt() ?? 0;
+    final assetDir = (json['asset_dir'] as String? ?? '').trim();
+    final genres = (json['genres'] as List<dynamic>?)
+            ?.map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList() ??
+        const <String>[];
+
+    List<SoundSlot> parseSlots(dynamic raw, SoundSlotKind kind) {
+      if (raw is! Map) return const [];
+      final list = <SoundSlot>[];
+      raw.forEach((key, val) {
+        if (val is Map) {
+          list.add(
+            SoundSlot(
+              slotKey: (val['slot_key'] ?? key).toString(),
+              trackName: (val['track_name'] ?? key).toString(),
+              label: (val['label_id'] ?? val['track_name'] ?? key).toString(),
+              kind: kind,
+              assetPath: (val['asset_path'] ?? '').toString(),
+            ),
+          );
+        }
+      });
+      return list;
+    }
+
+    final settings = parseSlots(json['ambient_setting_slots'], SoundSlotKind.ambientSetting);
+    final moods = parseSlots(json['ambient_mood_slots'], SoundSlotKind.ambientMood);
+    final sfx = parseSlots(json['sfx_slots'], SoundSlotKind.sfx);
+
+    // Pilih warna & ikon serasi berdasarkan tema/genre
+    final lower = '$id ${title.toLowerCase()} ${genres.join(' ').toLowerCase()}';
+    Color color;
+    IconData icon;
+    if (isOrigin) {
+      color = const Color(0xFF205743);
+      icon = Icons.graphic_eq_rounded;
+    } else if (lower.contains('fantasy') || lower.contains('medieval')) {
+      color = const Color(0xFF4A3B6E);
+      icon = Icons.auto_awesome;
+    } else if (lower.contains('romance') || lower.contains('slice')) {
+      color = const Color(0xFF9C5165);
+      icon = Icons.favorite_outline_rounded;
+    } else if (lower.contains('cyber') || lower.contains('sci-fi') || lower.contains('futur')) {
+      color = const Color(0xFF1F4E6E);
+      icon = Icons.memory_rounded;
+    } else if (lower.contains('horror') || lower.contains('thriller') || lower.contains('dark')) {
+      color = const Color(0xFF4A2525);
+      icon = Icons.nights_stay_outlined;
+    } else {
+      color = const Color(0xFF2E5C4B);
+      icon = Icons.library_music_rounded;
+    }
+
+    final firstScene = settings.isNotEmpty
+        ? settings.first.assetPath
+        : (moods.isNotEmpty ? moods.first.assetPath : null);
+
+    final rawCover = (json['cover_image_url'] ?? '').toString().trim();
+    return SoundPack(
+      id: id,
+      title: title,
+      description: desc.isNotEmpty
+          ? desc
+          : 'Soundpack dinamis AudiCo untuk pengalaman membaca komik yang imersif.',
+      amount: isOrigin ? 0 : price,
+      icon: icon,
+      category: isOrigin ? 'Bawaan' : (genres.isNotEmpty ? genres.first : 'Tema'),
+      color: color,
+      assetDir: assetDir,
+      isOrigin: isOrigin,
+      scene: firstScene,
+      coverImageUrl: rawCover.isNotEmpty ? rawCover : null,
+      genres: genres.isNotEmpty ? genres : const ['Universal'],
+      ambientSettings: settings,
+      ambientMoods: moods,
+      sfxSlots: sfx,
+    );
+  }
 }
 
 class DemoOrder {
@@ -186,10 +275,16 @@ class DemoOrder {
     required this.method,
     required this.created,
     this.subscription = false,
+    this.paidAt,
+    this.status,
+    this.channel,
   });
   final String id, title, method;
   final int amount;
   final DateTime created;
   final bool subscription;
+  final DateTime? paidAt;
+  final String? status;
+  final String? channel;
   bool paid = false;
 }
