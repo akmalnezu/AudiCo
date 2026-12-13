@@ -472,6 +472,7 @@ async function loadUsers() {
           ${u.is_pro ? `<button class="btn-secondary btn-sm" onclick="revokePro('${u.user_id}', '${u.email}')">Hapus PRO</button>` : ""}
           <button class="btn-secondary btn-sm" onclick="openGrantPackModal('${u.user_id}', '${u.name.replace(/'/g, "\\'")}')">+ Kasih Soundpack</button>
           <button class="btn-secondary btn-sm" onclick="filterLogsByUser('${u.user_id}')">Lihat Log</button>
+          <button class="btn-secondary btn-sm" onclick="openRenameUserModal('${u.user_id}', '${u.name.replace(/'/g, "\\'")}')">Ganti Nama</button>
           ${u.is_admin ? "" : `<button class="btn-danger btn-sm" onclick="deleteUser('${u.user_id}', '${u.email}')">Hapus Akun</button>`}
         </div>
       </div>
@@ -492,6 +493,33 @@ function openProModal(uid, name) {
   document.getElementById("pro-ends-at").value = "";
   document.getElementById("pro-modal").classList.remove("hidden");
 }
+
+function openRenameUserModal(uid, currentName) {
+  document.getElementById("rename-user-uid").value = uid;
+  const inputEl = document.getElementById("rename-user-name");
+  inputEl.value = currentName || "";
+  document.getElementById("rename-user-subtitle").textContent = `${currentName} (UID: ${uid})`;
+  document.getElementById("rename-user-modal").classList.remove("hidden");
+  setTimeout(() => inputEl.focus(), 50);
+}
+
+document.getElementById("rename-user-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const uid = document.getElementById("rename-user-uid").value.trim();
+  const name = document.getElementById("rename-user-name").value.trim();
+  if (!uid || !name) return;
+  try {
+    await apiFetch(`/api/admin/users/${encodeURIComponent(uid)}/name`, {
+      method: "PUT",
+      json: { name },
+    });
+    closeModal("rename-user-modal");
+    await loadUsers();
+    showToast(`Nama user UID ${uid} berhasil diubah menjadi "${name}".`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
 
 document.getElementById("pro-form").addEventListener("submit", async (e) => {
   e.preventDefault();

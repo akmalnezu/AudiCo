@@ -77,6 +77,10 @@ class AdminGrantPackIn(BaseModel):
     sound_pack_id: str
 
 
+class AdminRenameUserIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
 def build_admin_router(
     *,
     get_db: Callable,
@@ -673,6 +677,35 @@ def build_admin_router(
         )
         session.commit()
         return {"message": f"Akun {target_email} (UID {user_id}) beserta data relasinya berhasil dihapus."}
+
+    @router.put("/users/{user_id}/name")
+    def admin_rename_user(
+        user_id: str,
+        data: AdminRenameUserIn,
+        admin=Depends(get_current_admin),
+        session: Session = Depends(get_db),
+    ):
+        """Ubah nama tampilan pengguna berdasarkan UID (user_id 7 digit)."""
+        clean_uid = user_id.strip()
+        target = session.get(User, clean_uid)
+        if not target:
+            raise HTTPException(404, f"Akun pengguna dengan UID '{clean_uid}' tidak ditemukan.")
+        new_name = data.name.strip()
+        if not new_name:
+            raise HTTPException(400, "Nama baru tidak boleh kosong.")
+        old_name = target.name
+        target.name = new_name
+        log_activity(
+            session,
+            actor_type="admin",
+            actor_id=admin.id,
+            target_user_id=clean_uid,
+            action="admin.user.rename",
+            details=f"Mengubah nama user UID {clean_uid} dari '{old_name}' menjadi '{new_name}'.",
+        )
+        session.commit()
+        session.refresh(target)
+        return _serialize_user_detail(target, session)
 
     @router.post("/users/{user_id}/pro")
     def admin_grant_pro(

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AudiCo Admin Panel</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="stylesheet" href="./admin.css" />
 </head>
 <body>
@@ -115,7 +116,7 @@
         <div class="page-head">
           <div>
             <h1>Manajemen Akun, Status PRO &amp; Soundpack</h1>
-            <p>Cari berdasarkan UID (7 digit), email, atau nama untuk kelola PRO, berikan soundpack manual, atau hapus akun.</p>
+            <p>Cari berdasarkan UID (7 digit), email, atau nama untuk ubah nama, kelola PRO, berikan soundpack manual, atau hapus akun.</p>
           </div>
         </div>
 
@@ -218,7 +219,26 @@
     </div>
   </div>
 
-  <script src="./config.js"></script>
-  <script src="./admin.js"></script>
+  <!-- MODAL: GANTI NAMA USER -->
+  <div id="rename-user-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3>Ganti Nama Pengguna</h3>
+      <p id="rename-user-subtitle" class="muted"></p>
+      <form id="rename-user-form">
+        <input type="hidden" id="rename-user-uid" />
+
+        <label>Nama Baru</label>
+        <input type="text" id="rename-user-name" maxlength="100" placeholder="Masukkan nama baru akun ini" required />
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeModal('rename-user-modal')">Batal</button>
+          <button type="submit" class="btn-primary">Konfirmasi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="./config.js?v=2"></script>
+  <script src="./admin.js?v=2"></script>
 </body>
 </html>
